@@ -1,0 +1,490 @@
+import { Pool } from 'pg';
+import * as fs from 'fs';
+import * as path from 'path';
+
+// Define structures
+export interface Ingredient {
+  id: string;
+  user_id: string;
+  name: string;
+  category: string;
+  quantity: number;
+  unit: string;
+  expiry_date: string;
+  days_left?: number;
+  added_at: string;
+  updated_at: string;
+}
+
+export interface Recipe {
+  id: string;
+  title: string;
+  prep_time: string;
+  difficulty: string;
+  instructions: string[];
+  image_url?: string;
+  created_by?: string;
+  is_global: boolean;
+  is_favorite?: boolean;
+  ingredients?: { name: string; amount: string }[];
+}
+
+export interface RecipeIngredient {
+  id: string;
+  recipe_id: string;
+  name: string;
+  amount: string;
+}
+
+// Default global recipes
+const DEFAULT_RECIPES: Recipe[] = [
+  {
+    id: 'rec-1',
+    title: 'ผัดผักบุ้งไฟแดง',
+    prep_time: '10 นาที',
+    difficulty: 'ง่าย',
+    instructions: [
+      'ล้างผักบุ้งให้สะอาด หั่นเป็นท่อนๆ เตรียมไว้',
+      'ตำกระเทียมและพริกขี้หนูพอหยาบ ใส่ลงบนผักบุ้งพร้อมเต้าเจี้ยว ซอสหอยนางรม ซีอิ๊วขาว และน้ำตาลทราย',
+      'ตั้งกระทะไฟแรงจัด ใส่น้ำมันพืชจนร้อนควันขึ้น',
+      'เทผักบุ้งและเครื่องปรุงทั้งหมดลงในกระทะพร้อมกัน ผัดเร็วๆ ประมาณ 15-30 วินาทีแล้วตักขึ้นทันที'
+    ],
+    is_global: true,
+    ingredients: [
+      { name: 'ผักบุ้ง', amount: '1 กำ' },
+      { name: 'กระเทียม', amount: '5 กลีบ' },
+      { name: 'พริกขี้หนู', amount: '5 เม็ด' },
+      { name: 'เต้าเจี้ยว', amount: '1 ช้อนโต๊ะ' },
+      { name: 'ซอสหอยนางรม', amount: '1 ช้อนโต๊ะ' }
+    ]
+  },
+  {
+    id: 'rec-2',
+    title: 'แกงจืดเต้าหู้หมูสับ',
+    prep_time: '20 นาที',
+    difficulty: 'ง่าย',
+    instructions: [
+      'ปรุงรสหมูสับด้วยซีอิ๊วขาวและพริกไทย ปั้นเป็นก้อนกลมเล็กๆ',
+      'ต้มน้ำซุปในหม้อจนเดือด ใส่ผักกาดขาวและแครอทลงไปต้มจนเริ่มนิ่ม',
+      'ใส่หมูสับปั้นก้อนลงไป ต้มต่อจนหมูสุกลอยขึ้นมา',
+      'ใส่เต้าหู้หลอดที่หั่นเป็นชิ้น โรยผักชี ต้นหอม และกระเทียมเจียว ปรุงรสตามชอบแล้วปิดไฟ'
+    ],
+    is_global: true,
+    ingredients: [
+      { name: 'หมูสับ', amount: '150 กรัม' },
+      { name: 'เต้าหู้หลอด', amount: '1 หลอด' },
+      { name: 'ผักกาดขาว', amount: '3 ใบ' },
+      { name: 'แครอท', amount: '1/2 หัว' },
+      { name: 'ผักชี', amount: '1 ต้น' }
+    ]
+  },
+  {
+    id: 'rec-3',
+    title: 'ไข่เจียวหมูสับสมุนไพร',
+    prep_time: '12 นาที',
+    difficulty: 'ง่าย',
+    instructions: [
+      'ตอกไข่ใส่ชาม ใส่หมูสับ ต้นหอมซอย พริกไทยป่น ซอสปรุงรส และน้ำปลา ตีผสมให้เข้ากัน',
+      'ตั้งกระทะใส่น้ำมันพืช รอจนร้อนปานกลางค่อนไปทางแรง',
+      'เทไข่เจียวลงทอดจนฟูเหลืองอร่ามทั้งสองด้าน ตักใส่จานซับน้ำมัน'
+    ],
+    is_global: true,
+    ingredients: [
+      { name: 'ไข่ไก่', amount: '3 ฟอง' },
+      { name: 'หมูสับ', amount: '80 กรัม' },
+      { name: 'ต้นหอม', amount: '1 ต้น' },
+      { name: 'ซอสปรุงรส', amount: '1 ช้อนชา' }
+    ]
+  },
+  {
+    id: 'rec-4',
+    title: 'แซลมอนย่างซีอิ๊ว',
+    prep_time: '15 นาที',
+    difficulty: 'ปานกลาง',
+    instructions: [
+      'โรยเกลือและพริกไทยดำป่นบางๆ บนเนื้อปลาแซลมอนทั้งสองด้าน',
+      'ผสมโชยุ มิริน และน้ำตาลทรายในถ้วยเล็ก เตรียมไว้',
+      'ตั้งกระทะเทฟลอนไฟกลางค่อนข้างอ่อน นำแซลมอนลงย่างเริ่มจากด้านหนัง ย่างด้านละ 3-4 นาทีจนสุก',
+      'ราดซอสซีอิ๊วที่ผสมไว้ลงไปในกระทะ รอให้ซอสเดือดเคลือบตัวปลาแล้วตักเสิร์ฟ'
+    ],
+    is_global: true,
+    ingredients: [
+      { name: 'แซลมอน', amount: '1 ชิ้น' },
+      { name: 'โชยุ', amount: '2 ช้อนโต๊ะ' },
+      { name: 'น้ำตาลทราย', amount: '1 ช้อนชา' },
+      { name: 'เลมอน', amount: '1 ซีก' }
+    ]
+  }
+];
+
+// Database interface
+interface IDatabase {
+  getIngredients(userId: string): Promise<Ingredient[]>;
+  addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
+  updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
+  deleteIngredient(id: string): Promise<boolean>;
+  getRecipes(userId: string): Promise<Recipe[]>;
+  toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean>;
+  addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[]): Promise<Recipe>;
+}
+
+// PostgreSQL Implementation
+class PostgresDatabase implements IDatabase {
+  private pool: Pool;
+
+  constructor(connectionString: string) {
+    this.pool = new Pool({ connectionString });
+    console.log('[Database] Initialized PostgreSQL connection pool');
+  }
+
+  async getIngredients(userId: string): Promise<Ingredient[]> {
+    const res = await this.pool.query(
+      'SELECT *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left FROM ingredients WHERE user_id = $1 ORDER BY expiry_date ASC',
+      [userId]
+    );
+    return res.rows;
+  }
+
+  async addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const res = await this.pool.query(
+      `INSERT INTO ingredients (user_id, name, category, quantity, unit, expiry_date) 
+       VALUES ($1, $2, $3, $4, $5, $6) 
+       RETURNING *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left`,
+      [userId, name, category, quantity, unit, expiryDate]
+    );
+    return res.rows[0];
+  }
+
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const res = await this.pool.query(
+      `UPDATE ingredients 
+       SET name = $1, category = $2, quantity = $3, unit = $4, expiry_date = $5, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $6 
+       RETURNING *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left`,
+      [name, category, quantity, unit, expiryDate, id]
+    );
+    return res.rows[0];
+  }
+
+  async deleteIngredient(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM ingredients WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getRecipes(userId: string): Promise<Recipe[]> {
+    // Queries all global recipes and custom recipes by user, joins user favorites
+    const recipesRes = await this.pool.query(
+      `SELECT r.*, 
+       EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
+       FROM recipes r 
+       WHERE r.is_global = TRUE OR r.created_by = $1
+       ORDER BY r.created_at DESC`,
+      [userId]
+    );
+
+    const recipes: Recipe[] = recipesRes.rows;
+
+    // Load recipe ingredients
+    for (const r of recipes) {
+      const ingRes = await this.pool.query('SELECT name, amount FROM recipe_ingredients WHERE recipe_id = $1', [r.id]);
+      r.ingredients = ingRes.rows;
+    }
+
+    return recipes;
+  }
+
+  async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
+    const checkRes = await this.pool.query(
+      'SELECT 1 FROM user_favorite_recipes WHERE user_id = $1 AND recipe_id = $2',
+      [userId, recipeId]
+    );
+
+    if (checkRes.rowCount && checkRes.rowCount > 0) {
+      await this.pool.query('DELETE FROM user_favorite_recipes WHERE user_id = $1 AND recipe_id = $2', [userId, recipeId]);
+      return false; // Removed favorite
+    } else {
+      await this.pool.query('INSERT INTO user_favorite_recipes (user_id, recipe_id) VALUES ($1, $2)', [userId, recipeId]);
+      return true; // Added favorite
+    }
+  }
+
+  async addCustomRecipe(
+    userId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[]
+  ): Promise<Recipe> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const recipeRes = await client.query(
+        `INSERT INTO recipes (title, prep_time, difficulty, instructions, created_by, is_global) 
+         VALUES ($1, $2, $3, $4, $5, FALSE) 
+         RETURNING *`,
+        [title, prepTime, difficulty, instructions, userId]
+      );
+
+      const newRecipe: Recipe = recipeRes.rows[0];
+      newRecipe.ingredients = [];
+
+      for (const ing of ingredients) {
+        await client.query(
+          'INSERT INTO recipe_ingredients (recipe_id, name, amount) VALUES ($1, $2, $3)',
+          [newRecipe.id, ing.name, ing.amount]
+        );
+        newRecipe.ingredients.push({ name: ing.name, amount: ing.amount });
+      }
+
+      await client.query('COMMIT');
+      newRecipe.is_favorite = false;
+      return newRecipe;
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+// In-Memory JSON persistent fallback implementation
+class MockDatabase implements IDatabase {
+  private ingredients: Ingredient[] = [];
+  private recipes: Recipe[] = [];
+  private favorites: Set<string> = new Set();
+  private dbPath: string;
+
+  constructor() {
+    this.dbPath = path.join(process.cwd(), 'fridge_mock_db.json');
+    this.recipes = [...DEFAULT_RECIPES];
+
+    // Load initial data
+    this.loadData();
+    console.log(`[Database] Initialized Local JSON database fallback at ${this.dbPath}`);
+  }
+
+  private loadData() {
+    try {
+      if (fs.existsSync(this.dbPath)) {
+        const fileContent = fs.readFileSync(this.dbPath, 'utf8');
+        const data = JSON.parse(fileContent);
+
+        if (data.ingredients) this.ingredients = data.ingredients;
+        if (data.recipes) {
+          // Merge default recipes and user custom recipes
+          const customRecipes = data.recipes.filter((r: Recipe) => !r.is_global);
+          this.recipes = [...DEFAULT_RECIPES, ...customRecipes];
+        }
+        if (data.favorites) this.favorites = new Set(data.favorites);
+      } else {
+        // Initial setup with mock ingredients
+        const mockUserId = 'usr-default';
+        const today = new Date();
+        
+        const dateOffset = (days: number) => {
+          const d = new Date(today);
+          d.setDate(today.getDate() + days);
+          return d.toISOString().split('T')[0];
+        };
+
+        this.ingredients = [
+          {
+            id: 'ing-1',
+            user_id: mockUserId,
+            name: 'นมสดพาสเจอร์ไรส์',
+            category: 'Dairy',
+            quantity: 1.0,
+            unit: 'ขวด',
+            expiry_date: dateOffset(2),
+            added_at: today.toISOString(),
+            updated_at: today.toISOString()
+          },
+          {
+            id: 'ing-2',
+            user_id: mockUserId,
+            name: 'แซลมอนนอร์เวย์',
+            category: 'Seafood',
+            quantity: 1.0,
+            unit: 'ชิ้น',
+            expiry_date: dateOffset(-1), // Expired
+            added_at: today.toISOString(),
+            updated_at: today.toISOString()
+          },
+          {
+            id: 'ing-3',
+            user_id: mockUserId,
+            name: 'แอปเปิ้ลฟูจิ',
+            category: 'Fruits',
+            quantity: 5.0,
+            unit: 'ลูก',
+            expiry_date: dateOffset(10),
+            added_at: today.toISOString(),
+            updated_at: today.toISOString()
+          },
+          {
+            id: 'ing-4',
+            user_id: mockUserId,
+            name: 'เนื้อหมูบด',
+            category: 'Meat',
+            quantity: 300.0,
+            unit: 'กรัม',
+            expiry_date: dateOffset(3),
+            added_at: today.toISOString(),
+            updated_at: today.toISOString()
+          }
+        ];
+        this.saveData();
+      }
+    } catch (err) {
+      console.error('[Database] Error loading JSON DB file', err);
+    }
+  }
+
+  private saveData() {
+    try {
+      const dataToSave = {
+        ingredients: this.ingredients,
+        recipes: this.recipes,
+        favorites: Array.from(this.favorites)
+      };
+      fs.writeFileSync(this.dbPath, JSON.stringify(dataToSave, null, 2), 'utf8');
+    } catch (err) {
+      console.error('[Database] Error saving JSON DB file', err);
+    }
+  }
+
+  private calculateDaysLeft(expiryDateStr: string): number {
+    const expiry = new Date(expiryDateStr);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    expiry.setHours(0, 0, 0, 0);
+    const diffTime = expiry.getTime() - today.getTime();
+    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  }
+
+  async getIngredients(userId: string): Promise<Ingredient[]> {
+    return this.ingredients.map((ing) => ({
+      ...ing,
+      days_left: this.calculateDaysLeft(ing.expiry_date)
+    }));
+  }
+
+  async addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const newIng: Ingredient = {
+      id: `ing-${Math.random().toString(36).substring(2, 9)}`,
+      user_id: userId,
+      name,
+      category,
+      quantity,
+      unit,
+      expiry_date: expiryDate,
+      added_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    this.ingredients.push(newIng);
+    this.saveData();
+    return {
+      ...newIng,
+      days_left: this.calculateDaysLeft(expiryDate)
+    };
+  }
+
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const index = this.ingredients.findIndex((ing) => ing.id === id);
+    if (index === -1) throw new Error('Ingredient not found');
+
+    const updatedIng = {
+      ...this.ingredients[index],
+      name,
+      category,
+      quantity,
+      unit,
+      expiry_date: expiryDate,
+      updated_at: new Date().toISOString()
+    };
+    this.ingredients[index] = updatedIng;
+    this.saveData();
+
+    return {
+      ...updatedIng,
+      days_left: this.calculateDaysLeft(expiryDate)
+    };
+  }
+
+  async deleteIngredient(id: string): Promise<boolean> {
+    const initialLength = this.ingredients.length;
+    this.ingredients = this.ingredients.filter((ing) => ing.id !== id);
+    const deleted = this.ingredients.length < initialLength;
+    if (deleted) this.saveData();
+    return deleted;
+  }
+
+  async getRecipes(userId: string): Promise<Recipe[]> {
+    return this.recipes.map((r) => ({
+      ...r,
+      is_favorite: this.favorites.has(r.id)
+    }));
+  }
+
+  async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
+    if (this.favorites.has(recipeId)) {
+      this.favorites.delete(recipeId);
+      this.saveData();
+      return false;
+    } else {
+      this.favorites.add(recipeId);
+      this.saveData();
+      return true;
+    }
+  }
+
+  async addCustomRecipe(
+    userId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[]
+  ): Promise<Recipe> {
+    const newRecipe: Recipe = {
+      id: `rec-${Math.random().toString(36).substring(2, 9)}`,
+      title,
+      prep_time: prepTime,
+      difficulty,
+      instructions,
+      created_by: userId,
+      is_global: false,
+      is_favorite: false,
+      ingredients
+    };
+    this.recipes.push(newRecipe);
+    this.saveData();
+    return newRecipe;
+  }
+}
+
+// Global active database instance selection
+let dbInstance: IDatabase;
+
+export function getDatabase(): IDatabase {
+  if (dbInstance) return dbInstance;
+
+  const connStr = process.env.DATABASE_URL;
+  if (connStr) {
+    try {
+      dbInstance = new PostgresDatabase(connStr);
+      console.log('[Database] Loaded Postgres connection from DATABASE_URL');
+    } catch (err) {
+      console.warn('[Database] Failed to connect to Postgres. Falling back to JSON Database.', err);
+      dbInstance = new MockDatabase();
+    }
+  } else {
+    console.log('[Database] DATABASE_URL not specified. Initializing Local JSON DB mode.');
+    dbInstance = new MockDatabase();
+  }
+
+  return dbInstance;
+}
