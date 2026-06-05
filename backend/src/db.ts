@@ -8,6 +8,8 @@ export interface User {
   email: string;
   password_hash: string;
   name: string;
+  role: string; // 'user' หรือ 'admin'
+  is_banned: boolean; // สถานะการแบน
   created_at: string;
   updated_at: string;
 }
@@ -34,6 +36,7 @@ export interface Recipe {
   image_url?: string;
   created_by?: string;
   is_global: boolean;
+  is_active: boolean; // สถานะเปิด/ปิดสูตรอาหาร
   is_favorite?: boolean;
   ingredients?: { name: string; amount: string }[];
 }
@@ -52,6 +55,7 @@ const DEFAULT_RECIPES: Recipe[] = [
       'เทผักบุ้งและเครื่องปรุงทั้งหมดลงในกระทะพร้อมกัน ผัดเร็วๆ ประมาณ 15-30 วินาทีแล้วตักขึ้นทันที'
     ],
     is_global: true,
+    is_active: true,
     ingredients: [
       { name: 'ผักบุ้ง', amount: '1 กำ' },
       { name: 'กระเทียม', amount: '5 กลีบ' },
@@ -72,6 +76,7 @@ const DEFAULT_RECIPES: Recipe[] = [
       'ใส่เต้าหู้หลอดที่หั่นเป็นชิ้น โรยผักชี ต้นหอม และกระเทียมเจียว ปรุงรสตามชอบแล้วปิดไฟ'
     ],
     is_global: true,
+    is_active: true,
     ingredients: [
       { name: 'หมูสับ', amount: '150 กรัม' },
       { name: 'เต้าหู้หลอด', amount: '1 หลอด' },
@@ -91,6 +96,7 @@ const DEFAULT_RECIPES: Recipe[] = [
       'เทไข่เจียวลงทอดจนฟูเหลืองอร่ามทั้งสองด้าน ตักใส่จานซับน้ำมัน'
     ],
     is_global: true,
+    is_active: true,
     ingredients: [
       { name: 'ไข่ไก่', amount: '3 ฟอง' },
       { name: 'หมูสับ', amount: '80 กรัม' },
@@ -110,6 +116,7 @@ const DEFAULT_RECIPES: Recipe[] = [
       'ราดซอสซีอิ๊วที่ผสมไว้ลงไปในกระทะ รอให้ซอสเดือดเคลือบตัวปลาแล้วตักเสิร์ฟ'
     ],
     is_global: true,
+    is_active: true,
     ingredients: [
       { name: 'แซลมอน', amount: '1 ชิ้น' },
       { name: 'โชยุ', amount: '2 ช้อนโต๊ะ' },
@@ -137,7 +144,15 @@ export interface IDatabase {
   // Recipes Methods
   getRecipes(userId: string): Promise<Recipe[]>;
   toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean>;
-  addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[]): Promise<Recipe>;
+  addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], isGlobal?: boolean): Promise<Recipe>;
+
+  // Admin Controls Methods
+  getAllUsers(): Promise<User[]>;
+  setUserBanStatus(userId: string, isBanned: boolean): Promise<boolean>;
+  deleteUser(userId: string): Promise<boolean>;
+  setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean>;
+  deleteRecipe(recipeId: string): Promise<boolean>;
+  getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }>;
 }
 
 // PostgreSQL Implementation
@@ -150,10 +165,11 @@ class PostgresDatabase implements IDatabase {
   }
 
   // User Auth
+  // User Auth
   async createUser(email: string, passwordHash: string, name: string): Promise<User> {
     const res = await this.pool.query(
-      `INSERT INTO users (email, password_hash, name) 
-       VALUES ($1, $2, $3) 
+      `INSERT INTO users (email, password_hash, name, role, is_banned) 
+       VALUES ($1, $2, $3, 'user', FALSE) 
        RETURNING *`,
       [email.toLowerCase().trim(), passwordHash, name]
     );
@@ -192,7 +208,7 @@ class PostgresDatabase implements IDatabase {
   // Ingredients
   async getIngredients(userId: string): Promise<Ingredient[]> {
     const res = await this.pool.query(
-      'SELECT *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left FROM ingredients WHERE user_id = $1 ORDER BY expiry_date ASC',
+      'SELECT *, (expiry_date::date - CURRENT_DATE)::integer as days_left FROM ingredients WHERE user_id = $1 ORDER BY expiry_date ASC',
       [userId]
     );
     return res.rows;
@@ -202,7 +218,7 @@ class PostgresDatabase implements IDatabase {
     const res = await this.pool.query(
       `INSERT INTO ingredients (user_id, name, category, quantity, unit, expiry_date) 
        VALUES ($1, $2, $3, $4, $5, $6) 
-       RETURNING *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left`,
+       RETURNING *, (expiry_date::date - CURRENT_DATE)::integer as days_left`,
       [userId, name, category, quantity, unit, expiryDate]
     );
     return res.rows[0];
@@ -213,7 +229,7 @@ class PostgresDatabase implements IDatabase {
       `UPDATE ingredients 
        SET name = $1, category = $2, quantity = $3, unit = $4, expiry_date = $5, updated_at = CURRENT_TIMESTAMP
        WHERE id = $6 
-       RETURNING *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left`,
+       RETURNING *, (expiry_date::date - CURRENT_DATE)::integer as days_left`,
       [name, category, quantity, unit, expiryDate, id]
     );
     return res.rows[0];
@@ -226,15 +242,33 @@ class PostgresDatabase implements IDatabase {
 
   // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
-    const recipesRes = await this.pool.query(
-      `SELECT r.*, 
-       EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
-       FROM recipes r 
-       WHERE r.is_global = TRUE OR r.created_by = $1
-       ORDER BY r.created_at DESC`,
-      [userId]
-    );
+    // Check if user is admin
+    const userRes = await this.pool.query('SELECT role FROM users WHERE id = $1', [userId]);
+    const isAdmin = userRes.rows.length > 0 && userRes.rows[0].role === 'admin';
 
+    let queryText = '';
+    let queryParams: any[] = [];
+
+    if (isAdmin) {
+      // Admin sees everything
+      queryText = `
+        SELECT r.*, 
+        EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
+        FROM recipes r 
+        ORDER BY r.created_at DESC`;
+      queryParams = [userId];
+    } else {
+      // Normal users only see active global recipes OR their own custom recipes
+      queryText = `
+        SELECT r.*, 
+        EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
+        FROM recipes r 
+        WHERE (r.is_global = TRUE AND r.is_active = TRUE) OR r.created_by = $1
+        ORDER BY r.created_at DESC`;
+      queryParams = [userId];
+    }
+
+    const recipesRes = await this.pool.query(queryText, queryParams);
     const recipes: Recipe[] = recipesRes.rows;
 
     for (const r of recipes) {
@@ -266,17 +300,18 @@ class PostgresDatabase implements IDatabase {
     prepTime: string,
     difficulty: string,
     instructions: string[],
-    ingredients: { name: string; amount: string }[]
+    ingredients: { name: string; amount: string }[],
+    isGlobal: boolean = false
   ): Promise<Recipe> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
 
       const recipeRes = await client.query(
-        `INSERT INTO recipes (title, prep_time, difficulty, instructions, created_by, is_global) 
-         VALUES ($1, $2, $3, $4, $5, FALSE) 
+        `INSERT INTO recipes (title, prep_time, difficulty, instructions, created_by, is_global, is_active) 
+         VALUES ($1, $2, $3, $4, $5, $6, TRUE) 
          RETURNING *`,
-        [title, prepTime, difficulty, instructions, userId]
+        [title, prepTime, difficulty, instructions, userId, isGlobal]
       );
 
       const newRecipe: Recipe = recipeRes.rows[0];
@@ -299,6 +334,47 @@ class PostgresDatabase implements IDatabase {
     } finally {
       client.release();
     }
+  }
+
+  // Admin Controls Methods
+  async getAllUsers(): Promise<User[]> {
+    const res = await this.pool.query("SELECT id, email, name, role, is_banned, created_at, updated_at FROM users WHERE role != 'admin' ORDER BY created_at DESC");
+    return res.rows;
+  }
+
+  async setUserBanStatus(userId: string, isBanned: boolean): Promise<boolean> {
+    const res = await this.pool.query(
+      "UPDATE users SET is_banned = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [isBanned, userId]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    const res = await this.pool.query("DELETE FROM users WHERE id = $1", [userId]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean> {
+    const res = await this.pool.query(
+      "UPDATE recipes SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
+      [isActive, recipeId]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async deleteRecipe(recipeId: string): Promise<boolean> {
+    const res = await this.pool.query("DELETE FROM recipes WHERE id = $1", [recipeId]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+    const usersRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM users WHERE role != 'admin'");
+    const ingRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM ingredients");
+    return {
+      totalUsers: usersRes.rows[0].count || 0,
+      totalIngredients: ingRes.rows[0].count || 0
+    };
   }
 }
 
@@ -337,10 +413,38 @@ class MockDatabase implements IDatabase {
           email: 'chef@fridgemate.com',
           password_hash: '$2a$10$wN9P3PszM26r3H8VbK5sQOzYvH9hN7K92d.60t3t3F.jJ/e09t12y', // password123 hashed
           name: 'Chef Default',
+          role: 'user',
+          is_banned: false,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
         this.users.push(defaultUser);
+
+        // Add admin mockup user for testing in mock mode (password: admin123)
+        const adminUser: User = {
+          id: '99999999-9999-9999-9999-999999999999',
+          email: 'admin@fridgemate.com',
+          password_hash: '$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm', // admin123 hashed
+          name: 'ผู้ดูแลระบบ (Admin)',
+          role: 'admin',
+          is_banned: false,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        this.users.push(adminUser);
+
+        // Add banned mockup user for testing in mock mode (password: admin123)
+        const bannedUser: User = {
+          id: '77777777-7777-7777-7777-777777777777',
+          email: 'banneduser@fridgemate.com',
+          password_hash: '$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm', // admin123 hashed
+          name: 'คนโดนแบน บ่นกระปอดกระแปด',
+          role: 'user',
+          is_banned: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        this.users.push(bannedUser);
 
         const today = new Date();
         const dateOffset = (days: number) => {
@@ -423,6 +527,8 @@ class MockDatabase implements IDatabase {
       email: email.toLowerCase().trim(),
       password_hash: passwordHash,
       name,
+      role: 'user',
+      is_banned: false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -535,7 +641,17 @@ class MockDatabase implements IDatabase {
 
   // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
-    return this.recipes.map((r) => ({
+    const user = this.users.find(u => u.id === userId);
+    const isAdmin = user?.role === 'admin';
+
+    let filtered = this.recipes;
+    if (!isAdmin) {
+      filtered = this.recipes.filter(
+        (r) => (r.is_global && r.is_active) || r.created_by === userId
+      );
+    }
+
+    return filtered.map((r) => ({
       ...r,
       is_favorite: this.favorites.has(`${userId}:${r.id}`)
     }));
@@ -560,7 +676,8 @@ class MockDatabase implements IDatabase {
     prepTime: string,
     difficulty: string,
     instructions: string[],
-    ingredients: { name: string; amount: string }[]
+    ingredients: { name: string; amount: string }[],
+    isGlobal: boolean = false
   ): Promise<Recipe> {
     const newRecipe: Recipe = {
       id: `rec-${Math.random().toString(36).substring(2, 9)}`,
@@ -569,13 +686,58 @@ class MockDatabase implements IDatabase {
       difficulty,
       instructions,
       created_by: userId,
-      is_global: false,
+      is_global: isGlobal,
+      is_active: true,
       is_favorite: false,
       ingredients
     };
     this.recipes.push(newRecipe);
     this.saveData();
     return newRecipe;
+  }
+
+  // Admin Control Methods
+  async getAllUsers(): Promise<User[]> {
+    return this.users.filter(u => u.role !== 'admin');
+  }
+
+  async setUserBanStatus(userId: string, isBanned: boolean): Promise<boolean> {
+    const idx = this.users.findIndex(u => u.id === userId);
+    if (idx === -1) return false;
+    this.users[idx].is_banned = isBanned;
+    this.saveData();
+    return true;
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    const initialLength = this.users.length;
+    this.users = this.users.filter(u => u.id !== userId);
+    // Remove user ingredients too
+    this.ingredients = this.ingredients.filter(ing => ing.user_id !== userId);
+    this.saveData();
+    return this.users.length < initialLength;
+  }
+
+  async setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean> {
+    const idx = this.recipes.findIndex(r => r.id === recipeId);
+    if (idx === -1) return false;
+    this.recipes[idx].is_active = isActive;
+    this.saveData();
+    return true;
+  }
+
+  async deleteRecipe(recipeId: string): Promise<boolean> {
+    const initialLength = this.recipes.length;
+    this.recipes = this.recipes.filter(r => r.id !== recipeId);
+    this.saveData();
+    return this.recipes.length < initialLength;
+  }
+
+  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+    return {
+      totalUsers: this.users.filter(u => u.role !== 'admin').length,
+      totalIngredients: this.ingredients.length
+    };
   }
 }
 
@@ -685,10 +847,40 @@ class DualDatabase implements IDatabase {
     prepTime: string,
     difficulty: string,
     instructions: string[],
-    ingredients: { name: string; amount: string }[]
+    ingredients: { name: string; amount: string }[],
+    isGlobal: boolean = false
   ): Promise<Recipe> {
     const db = this.getActiveDb(userId);
-    return db.addCustomRecipe(userId, title, prepTime, difficulty, instructions, ingredients);
+    return db.addCustomRecipe(userId, title, prepTime, difficulty, instructions, ingredients, isGlobal);
+  }
+
+  // Admin Controls
+  async getAllUsers(): Promise<User[]> {
+    return (this.pgDb || this.mockDb).getAllUsers();
+  }
+
+  async setUserBanStatus(userId: string, isBanned: boolean): Promise<boolean> {
+    const db = this.getActiveDbByItemId(userId);
+    return db.setUserBanStatus(userId, isBanned);
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(userId);
+    return db.deleteUser(userId);
+  }
+
+  async setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean> {
+    const db = this.getActiveDbByItemId(recipeId);
+    return db.setRecipeActiveStatus(recipeId, isActive);
+  }
+
+  async deleteRecipe(recipeId: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(recipeId);
+    return db.deleteRecipe(recipeId);
+  }
+
+  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+    return (this.pgDb || this.mockDb).getAdminStats();
   }
 }
 

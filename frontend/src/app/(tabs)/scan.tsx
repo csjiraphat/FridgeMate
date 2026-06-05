@@ -72,7 +72,7 @@ export default function ScanScreen() {
   // Translate laser line value to height interpolation
   const laserTranslateY = scanLineAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [10, 230], // Moves within the scanning frame
+    outputRange: [0, 220], // Moves within the scanning frame
   });
 
   const handleSimulateScan = async (code: string) => {
@@ -352,6 +352,7 @@ const styles = StyleSheet.create({
   },
   laserLine: {
     position: 'absolute',
+    top: 15,
     left: 10,
     right: 10,
     height: 2.5,

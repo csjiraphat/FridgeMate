@@ -63,6 +63,11 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'ไม่พบผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
     }
 
+    // ตรวจสอบการแบน
+    if (user.is_banned) {
+      return res.status(403).json({ success: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' });
+    }
+
     // Verify password hash
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) {
@@ -133,6 +138,78 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
       // We also return a hint in response for easy testing
       tempPasswordHint: tempPassword
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Helper to check if a user is admin
+async function isAdminUser(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  const user = await db.findUserById(userId);
+  return user?.role === 'admin';
+}
+
+// GET /api/auth/admin/users - Get all users (Admin only)
+router.get('/admin/users', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const users = await db.getAllUsers();
+    res.json({ success: true, data: users });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/auth/admin/users/:id/ban - Toggle ban status (Admin only)
+router.post('/admin/users/:id/ban', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.body.adminId as string;
+    const { isBanned } = req.body;
+    const targetUserId = req.params.id;
+
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const success = await db.setUserBanStatus(targetUserId, isBanned);
+    res.json({ success, message: isBanned ? 'ระงับการใช้งานผู้ใช้เรียบร้อยแล้ว' : 'ยกเลิกการระงับผู้ใช้เรียบร้อยแล้ว' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// DELETE /api/auth/admin/users/:id - Delete user (Admin only)
+router.delete('/admin/users/:id', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    const targetUserId = req.params.id;
+
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const success = await db.deleteUser(targetUserId);
+    res.json({ success, message: 'ลบผู้ใช้รายนี้ออกจากระบบสำเร็จ' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/auth/admin/stats - Get admin dashboard stats (Admin only)
+router.get('/admin/stats', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const stats = await db.getAdminStats();
+    res.json({ success: true, data: stats });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

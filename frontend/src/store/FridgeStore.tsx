@@ -27,6 +27,15 @@ interface FridgeContextType {
   logoutUser: () => void;
   updateProfileUser: (email: string, name: string) => Promise<void>;
   forgotPasswordUser: (email: string) => Promise<{ message: string; tempPasswordHint?: string }>;
+
+  // Admin Properties & Controls
+  adminUsers: User[];
+  adminStats: { totalUsers: number; totalIngredients: number } | null;
+  loadAdminData: () => Promise<void>;
+  banUser: (targetUserId: string, isBanned: boolean) => Promise<void>;
+  deleteUser: (targetUserId: string) => Promise<void>;
+  toggleRecipeActive: (recipeId: string, isActive: boolean) => Promise<void>;
+  deleteRecipe: (recipeId: string) => Promise<void>;
 }
 
 const FridgeContext = createContext<FridgeContextType | undefined>(undefined);
@@ -38,6 +47,10 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [backendStartTime, setBackendStartTime] = useState<number | null>(null);
+
+  // Admin States
+  const [adminUsers, setAdminUsers] = useState<User[]>([]);
+  const [adminStats, setAdminStats] = useState<{ totalUsers: number; totalIngredients: number } | null>(null);
 
   // Load all ingredients and recipes using the active userId ('guest' or authenticated UUID)
   const refreshData = useCallback(async () => {
@@ -214,6 +227,75 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return await api.lookupQR(code);
   };
 
+  // Admin Operations
+  const loadAdminData = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      const [usersList, stats] = await Promise.all([
+        api.adminGetUsers(user.id),
+        api.adminGetStats(user.id)
+      ]);
+      setAdminUsers(usersList);
+      setAdminStats(stats);
+    } catch (err) {
+      console.error('[Store] Error loading admin data:', err);
+    }
+  }, [user]);
+
+  const banUser = async (targetUserId: string, isBanned: boolean) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      await api.adminToggleBanUser(user.id, targetUserId, isBanned);
+      await loadAdminData();
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถอัปเดตสถานะการแบนได้');
+      throw err;
+    }
+  };
+
+  const deleteUser = async (targetUserId: string) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      await api.adminDeleteUser(user.id, targetUserId);
+      await loadAdminData();
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถลบผู้ใช้งานได้');
+      throw err;
+    }
+  };
+
+  const toggleRecipeActive = async (recipeId: string, isActive: boolean) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      await api.adminToggleRecipe(user.id, recipeId, isActive);
+      await refreshData();
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถเปลี่ยนสถานะสูตรอาหารได้');
+      throw err;
+    }
+  };
+
+  const deleteRecipe = async (recipeId: string) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      await api.adminDeleteRecipe(user.id, recipeId);
+      await refreshData();
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถลบสูตรอาหารได้');
+      throw err;
+    }
+  };
+
+  // Auto load admin data if logged in as admin
+  useEffect(() => {
+    if (user && user.role === 'admin') {
+      loadAdminData();
+    } else {
+      setAdminUsers([]);
+      setAdminStats(null);
+    }
+  }, [user, loadAdminData]);
+
   return (
     <FridgeContext.Provider
       value={{
@@ -233,7 +315,14 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         registerUser,
         logoutUser,
         updateProfileUser,
-        forgotPasswordUser
+        forgotPasswordUser,
+        adminUsers,
+        adminStats,
+        loadAdminData,
+        banUser,
+        deleteUser,
+        toggleRecipeActive,
+        deleteRecipe
       }}
     >
       {children}

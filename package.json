@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "FridgeMate Root Workspace",
   "scripts": {
-    "dev": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:android\"",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run web --prefix frontend",
     "dev:android": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:android-frontend\"",

@@ -23,6 +23,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  role: string; // 'user' หรือ 'admin'
+  is_banned: boolean;
 }
 
 export interface Ingredient {
@@ -47,6 +49,7 @@ export interface Recipe {
   image_url?: string;
   created_by?: string;
   is_global: boolean;
+  is_active: boolean; // สถานะการเปิด/ปิดสูตรอาหาร
   is_favorite: boolean;
   ingredients: { name: string; amount: string }[];
   matchPercentage: number;
@@ -186,5 +189,60 @@ export const api = {
   async getStatus(): Promise<{ status: string; startTime: number }> {
     const res = await fetch(`${BASE_URL.replace('/api', '')}/api/status`);
     return await res.json();
+  },
+
+  // Admin Controls API
+  async adminGetUsers(adminId: string): Promise<User[]> {
+    const res = await fetch(`${BASE_URL}/auth/admin/users?adminId=${adminId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async adminToggleBanUser(adminId: string, targetUserId: string, isBanned: boolean): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/auth/admin/users/${targetUserId}/ban`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ adminId, isBanned })
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async adminDeleteUser(adminId: string, targetUserId: string): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/auth/admin/users/${targetUserId}?adminId=${adminId}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async adminToggleRecipe(adminId: string, recipeId: string, isActive: boolean): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/recipes/admin/${recipeId}/toggle`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ adminId, isActive })
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async adminDeleteRecipe(adminId: string, recipeId: string): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/recipes/admin/${recipeId}?adminId=${adminId}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async adminGetStats(adminId: string): Promise<{ totalUsers: number; totalIngredients: number }> {
+    const res = await fetch(`${BASE_URL}/auth/admin/stats?adminId=${adminId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
   }
 };

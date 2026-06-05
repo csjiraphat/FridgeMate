@@ -142,6 +142,13 @@ router.post('/favorite', async (req: Request, res: Response) => {
   }
 });
 
+// Helper to check if a user is admin
+async function isAdminUser(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  const user = await db.findUserById(userId);
+  return user?.role === 'admin';
+}
+
 // POST /api/recipes - Add a custom recipe
 router.post('/', async (req: Request, res: Response) => {
   try {
@@ -155,16 +162,55 @@ router.post('/', async (req: Request, res: Response) => {
       });
     }
 
+    // เช็คสิทธิ์เพื่อบันทึกเป็นสูตรอาหารสากล
+    const isGlobal = await isAdminUser(userId);
+
     const newRecipe = await db.addCustomRecipe(
       userId,
       title,
       prepTime || '15 mins',
       difficulty || 'ง่าย',
       instructions,
-      ingredients
+      ingredients,
+      isGlobal
     );
 
     res.status(201).json({ success: true, data: newRecipe });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// PUT /api/recipes/admin/:id/toggle - Toggle recipe active status (Admin only)
+router.put('/admin/:id/toggle', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.body.adminId as string;
+    const { isActive } = req.body;
+    const recipeId = req.params.id;
+
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const success = await db.setRecipeActiveStatus(recipeId, isActive);
+    res.json({ success, message: isActive ? 'เปิดใช้งานสูตรอาหารเรียบร้อยแล้ว' : 'ปิดใช้งานสูตรอาหารเรียบร้อยแล้ว' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// DELETE /api/recipes/admin/:id - Delete recipe (Admin only)
+router.delete('/admin/:id', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    const recipeId = req.params.id;
+
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const success = await db.deleteRecipe(recipeId);
+    res.json({ success, message: 'ลบสูตรอาหารออกจากระบบสำเร็จ' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

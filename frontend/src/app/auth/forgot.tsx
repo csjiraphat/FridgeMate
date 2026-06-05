@@ -130,7 +130,7 @@ export default function ForgotPasswordScreen() {
               </Pressable>
             ) : (
               <Link href="/auth/login" asChild>
-                <Pressable style={[styles.actionBtn, { backgroundColor: colors.text }]}>
+                <Pressable style={StyleSheet.flatten([styles.actionBtn, { backgroundColor: colors.text }])}>
                   <Ionicons name="log-in-outline" size={18} color="#FFF" />
                   <Text style={styles.btnText}>กลับไปหน้าเข้าสู่ระบบ</Text>
                 </Pressable>

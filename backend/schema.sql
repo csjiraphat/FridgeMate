@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(255) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     name VARCHAR(100) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'user', -- 'user' หรือ 'admin'
+    is_banned BOOLEAN NOT NULL DEFAULT FALSE, -- สถานะการแบนของผู้ใช้
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS recipes (
     image_url VARCHAR(500),
     created_by UUID REFERENCES users(id) ON DELETE SET NULL,
     is_global BOOLEAN DEFAULT TRUE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE, -- แอดมินสามารถสลับเปิด/ปิดการใช้งานสูตรอาหารส่วนกลางได้
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -55,6 +58,22 @@ CREATE TABLE IF NOT EXISTS user_favorite_recipes (
     recipe_id UUID NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
     PRIMARY KEY (user_id, recipe_id)
 );
+
+-- เพิ่มบัญชีผู้ดูแลระบบ (Admin) เริ่มต้น (รหัสผ่าน: admin123)
+-- hash: $2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm
+INSERT INTO users (id, email, password_hash, name, role)
+VALUES ('99999999-9999-9999-9999-999999999999', 'admin@fridgemate.com', '$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm', 'ผู้ดูแลระบบ (Admin)', 'admin')
+ON CONFLICT (email) DO NOTHING;
+
+-- เพิ่มบัญชีผู้ใช้งานจำลองเพิ่มเติมเพื่อใช้ในการทดสอบ
+INSERT INTO users (id, email, password_hash, name, role)
+VALUES 
+('88888888-8888-8888-8888-888888888888', 'testuser@fridgemate.com', '$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm', 'สมชาย มีตู้เย็น', 'user'),
+('77777777-7777-7777-7777-777777777777', 'banneduser@fridgemate.com', '$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm', 'คนโดนแบน บ่นกระปอดกระแปด', 'user')
+ON CONFLICT (email) DO NOTHING;
+
+-- ตั้งค่าบัญชีโดนแบนสำหรับทดสอบ
+UPDATE users SET is_banned = TRUE WHERE email = 'banneduser@fridgemate.com';
 
 -- เพิ่มตัวอย่างเมนูอาหารหลักเข้าระบบ (สำหรับ Recipes สากล)
 INSERT INTO recipes (id, title, prep_time, difficulty, instructions, is_global)

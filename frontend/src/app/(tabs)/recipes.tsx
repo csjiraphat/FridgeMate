@@ -179,7 +179,15 @@ export default function RecipesScreen() {
                 >
                   <View style={styles.cardHeader}>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.recipeTitle, { color: colors.text }]}>{recipe.title}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                        <Text style={[styles.recipeTitle, { color: colors.text, marginBottom: 0 }]}>{recipe.title}</Text>
+                        <View style={[styles.globalBadge, { backgroundColor: recipe.is_global ? colors.tint + '15' : colors.border + '15' }]}>
+                          <Ionicons name={recipe.is_global ? 'globe-outline' : 'person-outline'} size={10} color={recipe.is_global ? colors.tint : colors.textMuted} />
+                          <Text style={[styles.globalBadgeText, { color: recipe.is_global ? colors.tint : colors.textMuted }]}>
+                            {recipe.is_global ? 'ส่วนกลาง' : 'ส่วนตัว'}
+                          </Text>
+                        </View>
+                      </View>
                       <View style={styles.metaRow}>
                         <View style={styles.metaItem}>
                           <Ionicons name="time-outline" size={13} color={colors.textMuted} />
@@ -232,8 +240,10 @@ export default function RecipesScreen() {
         style={[styles.fabBtn, { backgroundColor: colors.text }]}
         onPress={() => user ? setAddModalVisible(true) : setAuthModalVisible(true)}
       >
-        <Ionicons name="add" size={24} color="#FFF" />
-        <Text style={styles.fabBtnText}>แชร์สูตรอาหาร</Text>
+        <Ionicons name={user?.role === 'admin' ? 'globe-outline' : 'add'} size={20} color="#FFF" />
+        <Text style={styles.fabBtnText}>
+          {user?.role === 'admin' ? 'สร้างสูตรอาหารส่วนกลาง' : 'แชร์สูตรอาหาร'}
+        </Text>
       </Pressable>
 
       {/* 1. Recipe Details Modal (Bespoke layout with checkmarks and shopping icons) */}
@@ -816,5 +826,17 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  globalBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  globalBadgeText: {
+    fontSize: 9,
+    fontWeight: 'bold',
   },
 });
