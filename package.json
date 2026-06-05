@@ -6,6 +6,12 @@
     "dev": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run web --prefix frontend",
+    "dev:android": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:android-frontend\"",
+    "dev:android-frontend": "npm run android --prefix frontend",
+    "dev:android-clean": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:android-clean-frontend\"",
+    "dev:android-clean-frontend": "npm run android:clean --prefix frontend",
+    "dev:all": "concurrently --kill-others \"npm run dev:backend\" \"npm run dev:start-frontend\"",
+    "dev:start-frontend": "npm run start --prefix frontend",
     "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend"
   },
   "devDependencies": {

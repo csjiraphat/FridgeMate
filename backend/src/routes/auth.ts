@@ -1,0 +1,141 @@
+import { Router, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import { getDatabase } from '../db';
+
+const router = Router();
+const db = getDatabase();
+
+// Helper to validate email format
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+// POST /api/auth/register - Register a new member
+router.post('/register', async (req: Request, res: Response) => {
+  try {
+    const { email, password, name } = req.body;
+
+    if (!email || !password || !name) {
+      return res.status(400).json({ success: false, error: 'กรุณากรอกข้อมูลให้ครบถ้วน (อีเมล, รหัสผ่าน, ชื่อ)' });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ success: false, error: 'รูปแบบอีเมลไม่ถูกต้อง' });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ success: false, error: 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+    }
+
+    // Check if user already exists
+    const existingUser = await db.findUserByEmail(email);
+    if (existingUser) {
+      return res.status(400).json({ success: false, error: 'อีเมลนี้ถูกใช้งานแล้วในระบบ' });
+    }
+
+    // Hash password securely
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(password, salt);
+
+    // Create user in DB
+    const newUser = await db.createUser(email, passwordHash, name);
+
+    // Omit password hash from response
+    const { password_hash, ...userProfile } = newUser;
+
+    res.status(201).json({ success: true, data: userProfile });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/auth/login - User login
+router.post('/login', async (req: Request, res: Response) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ success: false, error: 'กรุณากรอกอีเมลและรหัสผ่าน' });
+    }
+
+    const user = await db.findUserByEmail(email);
+    if (!user) {
+      return res.status(400).json({ success: false, error: 'ไม่พบผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    }
+
+    // Verify password hash
+    const isMatch = await bcrypt.compare(password, user.password_hash);
+    if (!isMatch) {
+      return res.status(400).json({ success: false, error: 'ไม่พบผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    }
+
+    const { password_hash, ...userProfile } = user;
+    res.json({ success: true, data: userProfile });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// PUT /api/auth/profile - Update user profile
+router.put('/profile', async (req: Request, res: Response) => {
+  try {
+    const { id, email, name } = req.body;
+
+    if (!id || !email || !name) {
+      return res.status(400).json({ success: false, error: 'ไม่พบข้อมูลในการอัปเดตโปรไฟล์' });
+    }
+
+    // Check if new email is taken by another user
+    const existingUser = await db.findUserByEmail(email);
+    if (existingUser && existingUser.id !== id) {
+      return res.status(400).json({ success: false, error: 'อีเมลนี้ถูกใช้งานโดยบัญชีอื่นแล้ว' });
+    }
+
+    const updatedUser = await db.updateUser(id, email, name);
+    const { password_hash, ...userProfile } = updatedUser;
+
+    res.json({ success: true, data: userProfile });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/auth/forgot-password - Recovery (simulates reset code)
+router.post('/forgot-password', async (req: Request, res: Response) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ success: false, error: 'กรุณากรอกอีเมลที่ต้องการกู้คืน' });
+    }
+
+    const user = await db.findUserByEmail(email);
+    if (!user) {
+      return res.status(400).json({ success: false, error: 'ไม่พบที่อยู่อีเมลนี้ในระบบ' });
+    }
+
+    // Generate simulated temporary reset password
+    const tempPassword = `Fridge@${Math.floor(1000 + Math.random() * 9000)}`;
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(tempPassword, salt);
+
+    // Reset password in DB
+    await db.resetUserPassword(user.id, passwordHash);
+
+    // Print to server console for development simulation
+    console.log('\n=============================================');
+    console.log(`[AUTH SYSTEM] รหัสผ่านชั่วคราวสำหรับ ${user.email} คือ: ${tempPassword}`);
+    console.log('=============================================\n');
+
+    res.json({
+      success: true,
+      message: 'รหัสผ่านใหม่ถูกสร้างแล้วชั่วคราว กรุณาตรวจสอบคอนโซลหลังบ้านเพื่อนำรหัสไปใช้ล็อกอินเปลี่ยนรหัสผ่าน',
+      // We also return a hint in response for easy testing
+      tempPasswordHint: tempPassword
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+export default router;

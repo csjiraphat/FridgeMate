@@ -15,7 +15,7 @@ import {
 import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 
 // Category mapping helper for Thai labels
 const CATEGORY_MAP: Record<string, { label: string; icon: string }> = {
@@ -49,7 +49,8 @@ const INGREDIENTS_SUGGESTIONS = [
 ];
 
 export default function InventoryScreen() {
-  const { ingredients, isLoading, addIngredient, updateIngredient, deleteIngredient } = useFridge();
+  const { ingredients, isLoading, addIngredient, updateIngredient, deleteIngredient, user } = useFridge();
+  const router = useRouter();
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
 
@@ -231,13 +232,30 @@ export default function InventoryScreen() {
       <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
         {/* Custom Premium Header */}
         <View style={styles.header}>
-          <View>
-            <Text style={[styles.dateText, { color: colors.textMuted }]}>{getThaiDateString()}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.dateText, { color: colors.textMuted }]}>
+              {getThaiDateString()} {user ? `• สวัสดี, ${user.name} 👋` : '• ผู้เยี่ยมชม ☁️'}
+            </Text>
             <Text style={[styles.logoText, { color: colors.text }]}>FridgeMate 🥦</Text>
           </View>
-          <View style={[styles.profileAvatar, { borderColor: colors.border }]}>
-            <Text style={{ fontSize: 20 }}>👨‍🍳</Text>
-          </View>
+          {user ? (
+            <Pressable
+              onPress={() => router.push('/profile')}
+              style={[styles.profileAvatar, { borderColor: colors.tint }]}
+            >
+              <Text style={{ fontSize: 20 }}>👨‍🍳</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => router.push('/auth/login')}
+              style={[
+                styles.profileAvatar,
+                { borderColor: colors.tint, backgroundColor: colors.tint + '15' }
+              ]}
+            >
+              <Ionicons name="person-outline" size={20} color={colors.tint} />
+            </Pressable>
+          )}
         </View>
 
         {/* Expiration Alerts (Terracotta Banner) */}

@@ -1,4 +1,4 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from 'react-native';
@@ -17,6 +17,12 @@ export default function RootLayout() {
           {/* Sub-screens */}
           <Stack.Screen name="item/[id]" options={{ title: 'รายละเอียดวัตถุดิบ' }} />
           <Stack.Screen name="item/add" options={{ presentation: 'modal', title: 'เพิ่มวัตถุดิบด้วยตัวเอง' }} />
+          <Stack.Screen name="profile" options={{ title: 'โปรไฟล์ของฉัน' }} />
+          
+          {/* Auth screens */}
+          <Stack.Screen name="auth/login" options={{ title: 'เข้าสู่ระบบ', headerLeft: () => null }} />
+          <Stack.Screen name="auth/register" options={{ title: 'สมัครสมาชิกใหม่' }} />
+          <Stack.Screen name="auth/forgot" options={{ title: 'กู้คืนรหัสผ่านชั่วคราว' }} />
           
           {/* Fallback screen */}
           <Stack.Screen name="+not-found" options={{ title: 'ไม่พบหน้านี้' }} />

@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { api, Ingredient, Recipe } from '../services/api';
+import { api, Ingredient, Recipe, User } from '../services/api';
 
 interface FridgeContextType {
   ingredients: Ingredient[];
   recipes: Recipe[];
+  user: User | null;
   isLoading: boolean;
   error: string | null;
   refreshData: () => Promise<void>;
@@ -19,6 +20,13 @@ interface FridgeContextType {
     ingredients: { name: string; amount: string }[];
   }) => Promise<void>;
   qrLookup: (code: string) => Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }>;
+  
+  // Auth Functions
+  loginUser: (email: string, password?: string) => Promise<void>;
+  registerUser: (email: string, password?: string, name: string) => Promise<void>;
+  logoutUser: () => void;
+  updateProfileUser: (email: string, name: string) => Promise<void>;
+  forgotPasswordUser: (email: string) => Promise<{ message: string; tempPasswordHint?: string }>;
 }
 
 const FridgeContext = createContext<FridgeContextType | undefined>(undefined);
@@ -26,18 +34,20 @@ const FridgeContext = createContext<FridgeContextType | undefined>(undefined);
 export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [user, setUser] = useState<User | null>(null); // null = Guest Mode
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [backendStartTime, setBackendStartTime] = useState<number | null>(null);
 
-  // Load all ingredients and recipes
+  // Load all ingredients and recipes using the active userId ('guest' or authenticated UUID)
   const refreshData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    const activeUserId = user ? user.id : 'guest';
     try {
       const [ings, recs, status] = await Promise.all([
-        api.getIngredients(),
-        api.getRecipes(),
+        api.getIngredients(activeUserId),
+        api.getRecipes(activeUserId),
         api.getStatus().catch(() => null)
       ]);
       setIngredients(ings);
@@ -51,7 +61,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   // Poll server status to detect backend nodemon restarts
   useEffect(() => {
@@ -59,14 +69,15 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const interval = setInterval(async () => {
       try {
+        const activeUserId = user ? user.id : 'guest';
         const status = await api.getStatus();
         if (backendStartTime !== null && status.startTime !== backendStartTime) {
           console.log('[Sync] Backend restarted (Nodemon change). Refreshing state...');
           setBackendStartTime(status.startTime);
           // Silent refresh
           const [ings, recs] = await Promise.all([
-            api.getIngredients(),
-            api.getRecipes()
+            api.getIngredients(activeUserId),
+            api.getRecipes(activeUserId)
           ]);
           setIngredients(ings);
           setRecipes(recs);
@@ -77,12 +88,64 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }, 4000); // Check every 4 seconds
 
     return () => clearInterval(interval);
-  }, [backendStartTime, refreshData]);
+  }, [backendStartTime, refreshData, user]);
+
+  // Auth operations
+  const loginUser = async (email: string, password?: string) => {
+    try {
+      setError(null);
+      const loggedUser = await api.login({ email, password });
+      setUser(loggedUser);
+      // Data will refresh automatically due to user state change in dependency array of refreshData
+    } catch (err: any) {
+      setError(err.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      throw err;
+    }
+  };
+
+  const registerUser = async (email: string, password?: string, name: string) => {
+    try {
+      setError(null);
+      const registeredUser = await api.register({ email, password, name });
+      setUser(registeredUser);
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถสมัครสมาชิกได้');
+      throw err;
+    }
+  };
+
+  const logoutUser = () => {
+    setUser(null);
+    // Data resets to guest automatically
+  };
+
+  const updateProfileUser = async (email: string, name: string) => {
+    if (!user) return;
+    try {
+      setError(null);
+      const updatedUser = await api.updateProfile({ id: user.id, email, name });
+      setUser(updatedUser);
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถแก้ไขโปรไฟล์ได้');
+      throw err;
+    }
+  };
+
+  const forgotPasswordUser = async (email: string) => {
+    try {
+      setError(null);
+      return await api.forgotPassword(email);
+    } catch (err: any) {
+      setError(err.message || 'ไม่สามารถกู้คืนรหัสผ่านได้');
+      throw err;
+    }
+  };
 
   // Add ingredient
   const addIngredient = async (data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }) => {
+    const activeUserId = user ? user.id : 'guest';
     try {
-      await api.addIngredient(data);
+      await api.addIngredient(activeUserId, data);
       await refreshData();
     } catch (err: any) {
       setError('ไม่สามารถเพิ่มวัตถุดิบได้');
@@ -114,14 +177,13 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Toggle recipe favorite
   const toggleFavorite = async (recipeId: string) => {
+    const activeUserId = user ? user.id : 'guest';
     try {
-      const isFav = await api.toggleFavorite(recipeId);
-      // Optimistically update
+      const isFav = await api.toggleFavorite(activeUserId, recipeId);
       setRecipes((prev) =>
         prev.map((r) => (r.id === recipeId ? { ...r, is_favorite: isFav } : r))
       );
-      // Background load
-      const recs = await api.getRecipes();
+      const recs = await api.getRecipes(activeUserId);
       setRecipes(recs);
     } catch (err: any) {
       setError('ไม่สามารถบันทึกเมนูโปรดได้');
@@ -137,8 +199,9 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     instructions: string[];
     ingredients: { name: string; amount: string }[];
   }) => {
+    const activeUserId = user ? user.id : 'guest';
     try {
-      await api.addCustomRecipe(data);
+      await api.addCustomRecipe(activeUserId, data);
       await refreshData();
     } catch (err: any) {
       setError('ไม่สามารถเพิ่มสูตรอาหารได้');
@@ -156,6 +219,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       value={{
         ingredients,
         recipes,
+        user,
         isLoading,
         error,
         refreshData,
@@ -164,7 +228,12 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteIngredient,
         toggleFavorite,
         addCustomRecipe,
-        qrLookup
+        qrLookup,
+        loginUser,
+        registerUser,
+        logoutUser,
+        updateProfileUser,
+        forgotPasswordUser
       }}
     >
       {children}

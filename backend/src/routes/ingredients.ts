@@ -46,7 +46,7 @@ const QR_MOCK_DATA: Record<string, { name: string; category: string; quantity: n
 // GET /api/ingredients - Fetch all ingredients for user
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const userId = (req.query.userId as string) || 'usr-default';
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const ingredients = await db.getIngredients(userId);
     res.json({ success: true, data: ingredients });
   } catch (error: any) {
@@ -85,7 +85,7 @@ router.get('/scan', (req: Request, res: Response) => {
 // POST /api/ingredients - Add new ingredient (Quick Add / Form)
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const userId = req.body.userId || 'usr-default';
+    const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const { name, category, quantity, unit, expiryDate } = req.body;
 
     if (!name || !category || !expiryDate) {

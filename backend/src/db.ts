@@ -3,6 +3,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 // Define structures
+export interface User {
+  id: string;
+  email: string;
+  password_hash: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Ingredient {
   id: string;
   user_id: string;
@@ -27,13 +36,6 @@ export interface Recipe {
   is_global: boolean;
   is_favorite?: boolean;
   ingredients?: { name: string; amount: string }[];
-}
-
-export interface RecipeIngredient {
-  id: string;
-  recipe_id: string;
-  name: string;
-  amount: string;
 }
 
 // Default global recipes
@@ -118,11 +120,21 @@ const DEFAULT_RECIPES: Recipe[] = [
 ];
 
 // Database interface
-interface IDatabase {
+export interface IDatabase {
+  // User Auth Methods
+  createUser(email: string, passwordHash: string, name: string): Promise<User>;
+  findUserByEmail(email: string): Promise<User | null>;
+  findUserById(id: string): Promise<User | null>;
+  updateUser(id: string, email: string, name: string): Promise<User>;
+  resetUserPassword(id: string, passwordHash: string): Promise<boolean>;
+
+  // Ingredients Methods
   getIngredients(userId: string): Promise<Ingredient[]>;
   addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
   updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
   deleteIngredient(id: string): Promise<boolean>;
+
+  // Recipes Methods
   getRecipes(userId: string): Promise<Recipe[]>;
   toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean>;
   addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[]): Promise<Recipe>;
@@ -137,6 +149,47 @@ class PostgresDatabase implements IDatabase {
     console.log('[Database] Initialized PostgreSQL connection pool');
   }
 
+  // User Auth
+  async createUser(email: string, passwordHash: string, name: string): Promise<User> {
+    const res = await this.pool.query(
+      `INSERT INTO users (email, password_hash, name) 
+       VALUES ($1, $2, $3) 
+       RETURNING *`,
+      [email.toLowerCase().trim(), passwordHash, name]
+    );
+    return res.rows[0];
+  }
+
+  async findUserByEmail(email: string): Promise<User | null> {
+    const res = await this.pool.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase().trim()]);
+    return res.rows.length > 0 ? res.rows[0] : null;
+  }
+
+  async findUserById(id: string): Promise<User | null> {
+    const res = await this.pool.query('SELECT * FROM users WHERE id = $1', [id]);
+    return res.rows.length > 0 ? res.rows[0] : null;
+  }
+
+  async updateUser(id: string, email: string, name: string): Promise<User> {
+    const res = await this.pool.query(
+      `UPDATE users 
+       SET email = $1, name = $2, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $3 
+       RETURNING *`,
+      [email.toLowerCase().trim(), name, id]
+    );
+    return res.rows[0];
+  }
+
+  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+    const res = await this.pool.query(
+      'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+      [passwordHash, id]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // Ingredients
   async getIngredients(userId: string): Promise<Ingredient[]> {
     const res = await this.pool.query(
       'SELECT *, EXTRACT(DAY FROM expiry_date - CURRENT_DATE)::integer as days_left FROM ingredients WHERE user_id = $1 ORDER BY expiry_date ASC',
@@ -171,8 +224,8 @@ class PostgresDatabase implements IDatabase {
     return (res.rowCount ?? 0) > 0;
   }
 
+  // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
-    // Queries all global recipes and custom recipes by user, joins user favorites
     const recipesRes = await this.pool.query(
       `SELECT r.*, 
        EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
@@ -184,7 +237,6 @@ class PostgresDatabase implements IDatabase {
 
     const recipes: Recipe[] = recipesRes.rows;
 
-    // Load recipe ingredients
     for (const r of recipes) {
       const ingRes = await this.pool.query('SELECT name, amount FROM recipe_ingredients WHERE recipe_id = $1', [r.id]);
       r.ingredients = ingRes.rows;
@@ -201,10 +253,10 @@ class PostgresDatabase implements IDatabase {
 
     if (checkRes.rowCount && checkRes.rowCount > 0) {
       await this.pool.query('DELETE FROM user_favorite_recipes WHERE user_id = $1 AND recipe_id = $2', [userId, recipeId]);
-      return false; // Removed favorite
+      return false;
     } else {
       await this.pool.query('INSERT INTO user_favorite_recipes (user_id, recipe_id) VALUES ($1, $2)', [userId, recipeId]);
-      return true; // Added favorite
+      return true;
     }
   }
 
@@ -250,8 +302,9 @@ class PostgresDatabase implements IDatabase {
   }
 }
 
-// In-Memory JSON persistent fallback implementation
+// In-Memory JSON Fallback Implementation
 class MockDatabase implements IDatabase {
+  private users: User[] = [];
   private ingredients: Ingredient[] = [];
   private recipes: Recipe[] = [];
   private favorites: Set<string> = new Set();
@@ -260,8 +313,6 @@ class MockDatabase implements IDatabase {
   constructor() {
     this.dbPath = path.join(process.cwd(), 'fridge_mock_db.json');
     this.recipes = [...DEFAULT_RECIPES];
-
-    // Load initial data
     this.loadData();
     console.log(`[Database] Initialized Local JSON database fallback at ${this.dbPath}`);
   }
@@ -272,18 +323,26 @@ class MockDatabase implements IDatabase {
         const fileContent = fs.readFileSync(this.dbPath, 'utf8');
         const data = JSON.parse(fileContent);
 
+        if (data.users) this.users = data.users;
         if (data.ingredients) this.ingredients = data.ingredients;
         if (data.recipes) {
-          // Merge default recipes and user custom recipes
           const customRecipes = data.recipes.filter((r: Recipe) => !r.is_global);
           this.recipes = [...DEFAULT_RECIPES, ...customRecipes];
         }
         if (data.favorites) this.favorites = new Set(data.favorites);
       } else {
-        // Initial setup with mock ingredients
-        const mockUserId = 'usr-default';
+        // Initial setup
+        const defaultUser: User = {
+          id: 'e5b152bc-44eb-4100-8f92-b43b3558832a',
+          email: 'chef@fridgemate.com',
+          password_hash: '$2a$10$wN9P3PszM26r3H8VbK5sQOzYvH9hN7K92d.60t3t3F.jJ/e09t12y', // password123 hashed
+          name: 'Chef Default',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+        this.users.push(defaultUser);
+
         const today = new Date();
-        
         const dateOffset = (days: number) => {
           const d = new Date(today);
           d.setDate(today.getDate() + days);
@@ -293,7 +352,7 @@ class MockDatabase implements IDatabase {
         this.ingredients = [
           {
             id: 'ing-1',
-            user_id: mockUserId,
+            user_id: defaultUser.id,
             name: 'นมสดพาสเจอร์ไรส์',
             category: 'Dairy',
             quantity: 1.0,
@@ -304,18 +363,18 @@ class MockDatabase implements IDatabase {
           },
           {
             id: 'ing-2',
-            user_id: mockUserId,
+            user_id: defaultUser.id,
             name: 'แซลมอนนอร์เวย์',
             category: 'Seafood',
             quantity: 1.0,
             unit: 'ชิ้น',
-            expiry_date: dateOffset(-1), // Expired
+            expiry_date: dateOffset(-1),
             added_at: today.toISOString(),
             updated_at: today.toISOString()
           },
           {
             id: 'ing-3',
-            user_id: mockUserId,
+            user_id: defaultUser.id,
             name: 'แอปเปิ้ลฟูจิ',
             category: 'Fruits',
             quantity: 5.0,
@@ -326,7 +385,7 @@ class MockDatabase implements IDatabase {
           },
           {
             id: 'ing-4',
-            user_id: mockUserId,
+            user_id: defaultUser.id,
             name: 'เนื้อหมูบด',
             category: 'Meat',
             quantity: 300.0,
@@ -346,6 +405,7 @@ class MockDatabase implements IDatabase {
   private saveData() {
     try {
       const dataToSave = {
+        users: this.users,
         ingredients: this.ingredients,
         recipes: this.recipes,
         favorites: Array.from(this.favorites)
@@ -356,6 +416,55 @@ class MockDatabase implements IDatabase {
     }
   }
 
+  // User Auth
+  async createUser(email: string, passwordHash: string, name: string): Promise<User> {
+    const newUser: User = {
+      id: `usr-${Math.random().toString(36).substring(2, 9)}`,
+      email: email.toLowerCase().trim(),
+      password_hash: passwordHash,
+      name,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    this.users.push(newUser);
+    this.saveData();
+    return newUser;
+  }
+
+  async findUserByEmail(email: string): Promise<User | null> {
+    const user = this.users.find(u => u.email === email.toLowerCase().trim());
+    return user || null;
+  }
+
+  async findUserById(id: string): Promise<User | null> {
+    const user = this.users.find(u => u.id === id);
+    return user || null;
+  }
+
+  async updateUser(id: string, email: string, name: string): Promise<User> {
+    const idx = this.users.findIndex(u => u.id === id);
+    if (idx === -1) throw new Error('User not found');
+    const updated = {
+      ...this.users[idx],
+      email: email.toLowerCase().trim(),
+      name,
+      updated_at: new Date().toISOString()
+    };
+    this.users[idx] = updated;
+    this.saveData();
+    return updated;
+  }
+
+  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+    const idx = this.users.findIndex(u => u.id === id);
+    if (idx === -1) return false;
+    this.users[idx].password_hash = passwordHash;
+    this.users[idx].updated_at = new Date().toISOString();
+    this.saveData();
+    return true;
+  }
+
+  // Ingredients
   private calculateDaysLeft(expiryDateStr: string): number {
     const expiry = new Date(expiryDateStr);
     const today = new Date();
@@ -366,10 +475,12 @@ class MockDatabase implements IDatabase {
   }
 
   async getIngredients(userId: string): Promise<Ingredient[]> {
-    return this.ingredients.map((ing) => ({
-      ...ing,
-      days_left: this.calculateDaysLeft(ing.expiry_date)
-    }));
+    return this.ingredients
+      .filter((ing) => ing.user_id === userId)
+      .map((ing) => ({
+        ...ing,
+        days_left: this.calculateDaysLeft(ing.expiry_date)
+      }));
   }
 
   async addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
@@ -422,20 +533,22 @@ class MockDatabase implements IDatabase {
     return deleted;
   }
 
+  // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
     return this.recipes.map((r) => ({
       ...r,
-      is_favorite: this.favorites.has(r.id)
+      is_favorite: this.favorites.has(`${userId}:${r.id}`)
     }));
   }
 
   async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
-    if (this.favorites.has(recipeId)) {
-      this.favorites.delete(recipeId);
+    const favKey = `${userId}:${recipeId}`;
+    if (this.favorites.has(favKey)) {
+      this.favorites.delete(favKey);
       this.saveData();
       return false;
     } else {
-      this.favorites.add(recipeId);
+      this.favorites.add(favKey);
       this.saveData();
       return true;
     }
@@ -466,25 +579,124 @@ class MockDatabase implements IDatabase {
   }
 }
 
+// DUAL DATABASE DELEGATOR PROXY
+// Routes guest requests to Mock JSON DB and member requests to PostgreSQL DB
+class DualDatabase implements IDatabase {
+  private pgDb: PostgresDatabase | null = null;
+  private mockDb: MockDatabase;
+
+  constructor(connectionString: string | undefined) {
+    this.mockDb = new MockDatabase();
+    if (connectionString) {
+      try {
+        this.pgDb = new PostgresDatabase(connectionString);
+        console.log('[DualDatabase] Postgres Database connected and set for Members.');
+      } catch (err) {
+        console.warn('[DualDatabase] Failed to connect to Postgres. Members will use Mock DB fallback.', err);
+      }
+    } else {
+      console.log('[DualDatabase] No DATABASE_URL specified. All operations will use Mock DB.');
+    }
+  }
+
+  // Helper to determine which database service to use based on userId or itemId format
+  private getActiveDb(userId: string): IDatabase {
+    if (this.pgDb && userId !== 'guest' && !userId.startsWith('usr-') && userId !== '') {
+      return this.pgDb;
+    }
+    return this.mockDb;
+  }
+
+  private getActiveDbByItemId(itemId: string): IDatabase {
+    if (itemId.startsWith('ing-') || itemId.startsWith('rec-') || itemId.startsWith('usr-')) {
+      return this.mockDb;
+    }
+    return this.pgDb || this.mockDb;
+  }
+
+  // User Auth
+  async createUser(email: string, passwordHash: string, name: string): Promise<User> {
+    // If PG is connected, register there, otherwise register locally
+    return (this.pgDb || this.mockDb).createUser(email, passwordHash, name);
+  }
+
+  async findUserByEmail(email: string): Promise<User | null> {
+    // Look up in both or active
+    let user = null;
+    if (this.pgDb) {
+      user = await this.pgDb.findUserByEmail(email);
+    }
+    if (!user) {
+      user = await this.mockDb.findUserByEmail(email);
+    }
+    return user;
+  }
+
+  async findUserById(id: string): Promise<User | null> {
+    const db = this.getActiveDbByItemId(id);
+    return db.findUserById(id);
+  }
+
+  async updateUser(id: string, email: string, name: string): Promise<User> {
+    const db = this.getActiveDbByItemId(id);
+    return db.updateUser(id, email, name);
+  }
+
+  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(id);
+    return db.resetUserPassword(id, passwordHash);
+  }
+
+  // Ingredients
+  async getIngredients(userId: string): Promise<Ingredient[]> {
+    const db = this.getActiveDb(userId);
+    return db.getIngredients(userId);
+  }
+
+  async addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const db = this.getActiveDb(userId);
+    return db.addIngredient(userId, name, category, quantity, unit, expiryDate);
+  }
+
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const db = this.getActiveDbByItemId(id);
+    return db.updateIngredient(id, name, category, quantity, unit, expiryDate);
+  }
+
+  async deleteIngredient(id: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(id);
+    return db.deleteIngredient(id);
+  }
+
+  // Recipes
+  async getRecipes(userId: string): Promise<Recipe[]> {
+    const db = this.getActiveDb(userId);
+    return db.getRecipes(userId);
+  }
+
+  async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
+    const db = this.getActiveDb(userId);
+    return db.toggleFavoriteRecipe(userId, recipeId);
+  }
+
+  async addCustomRecipe(
+    userId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[]
+  ): Promise<Recipe> {
+    const db = this.getActiveDb(userId);
+    return db.addCustomRecipe(userId, title, prepTime, difficulty, instructions, ingredients);
+  }
+}
+
 // Global active database instance selection
 let dbInstance: IDatabase;
 
 export function getDatabase(): IDatabase {
   if (dbInstance) return dbInstance;
-
-  const connStr = process.env.DATABASE_URL;
-  if (connStr) {
-    try {
-      dbInstance = new PostgresDatabase(connStr);
-      console.log('[Database] Loaded Postgres connection from DATABASE_URL');
-    } catch (err) {
-      console.warn('[Database] Failed to connect to Postgres. Falling back to JSON Database.', err);
-      dbInstance = new MockDatabase();
-    }
-  } else {
-    console.log('[Database] DATABASE_URL not specified. Initializing Local JSON DB mode.');
-    dbInstance = new MockDatabase();
-  }
-
+  dbInstance = new DualDatabase(process.env.DATABASE_URL);
   return dbInstance;
 }

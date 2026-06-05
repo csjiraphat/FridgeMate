@@ -1,11 +1,12 @@
+import * as dotenv from 'dotenv';
+// Load environment variables immediately before importing local modules
+dotenv.config();
+
 import express from 'express';
 import cors from 'cors';
-import * as dotenv from 'dotenv';
 import ingredientsRouter from './routes/ingredients';
 import recipesRouter from './routes/recipes';
-
-// Load environment variables
-dotenv.config();
+import authRouter from './routes/auth';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -18,6 +19,7 @@ app.use(express.json());
 // Routes
 app.use('/api/ingredients', ingredientsRouter);
 app.use('/api/recipes', recipesRouter);
+app.use('/api/auth', authRouter);
 
 // Health Check & Server Status (For Live Reload / State Sync in frontend)
 app.get('/api/status', (req, res) => {

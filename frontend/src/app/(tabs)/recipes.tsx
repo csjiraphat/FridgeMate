@@ -15,9 +15,12 @@ import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { Recipe } from '@/services/api';
+import { useRouter } from 'expo-router';
 
 export default function RecipesScreen() {
-  const { recipes, isLoading, toggleFavorite, addCustomRecipe } = useFridge();
+  const { recipes, isLoading, toggleFavorite, addCustomRecipe, user } = useFridge();
+  const router = useRouter();
+  const [authModalVisible, setAuthModalVisible] = useState(false);
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
 
@@ -192,7 +195,7 @@ export default function RecipesScreen() {
                     {/* Favorite Toggle button */}
                     <Pressable
                       style={{ padding: 6 }}
-                      onPress={() => toggleFavorite(recipe.id)}
+                      onPress={() => user ? toggleFavorite(recipe.id) : setAuthModalVisible(true)}
                     >
                       <Ionicons
                         name={recipe.is_favorite ? 'heart' : 'heart-outline'}
@@ -227,7 +230,7 @@ export default function RecipesScreen() {
       {/* Floating Add Recipe Button */}
       <Pressable
         style={[styles.fabBtn, { backgroundColor: colors.text }]}
-        onPress={() => setAddModalVisible(true)}
+        onPress={() => user ? setAddModalVisible(true) : setAuthModalVisible(true)}
       >
         <Ionicons name="add" size={24} color="#FFF" />
         <Text style={styles.fabBtnText}>แชร์สูตรอาหาร</Text>
@@ -448,6 +451,43 @@ export default function RecipesScreen() {
 
               <View style={{ height: 50 }} />
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 3. Auth Warning Modal for Guest Users */}
+      <Modal
+        animationType="fade"
+        transparent={true}
+        visible={authModalVisible}
+        onRequestClose={() => setAuthModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.authWarningCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
+            <Ionicons name="lock-closed-outline" size={44} color={colors.notification} style={{ marginBottom: 12 }} />
+            <Text style={[styles.authWarningTitle, { color: colors.text }]}>เฉพาะสมาชิกเท่านั้น 🔒</Text>
+            <Text style={[styles.authWarningSub, { color: colors.textMuted }]}>
+              กรุณาเข้าสู่ระบบเพื่อใช้งานระบบเมนูโปรดและบันทึกแชร์สูตรอาหารส่วนตัวของคุณ
+            </Text>
+            
+            <View style={styles.authWarningActions}>
+              <Pressable
+                style={[styles.authWarningBtn, { borderColor: colors.border }]}
+                onPress={() => setAuthModalVisible(false)}
+              >
+                <Text style={[styles.btnText, { color: colors.text }]}>ภายหลัง</Text>
+              </Pressable>
+              
+              <Pressable
+                style={[styles.authWarningBtn, { backgroundColor: colors.tint, borderColor: colors.tint }]}
+                onPress={() => {
+                  setAuthModalVisible(false);
+                  router.push('/auth/login');
+                }}
+              >
+                <Text style={[styles.btnText, { color: '#FFF' }]}>เข้าสู่ระบบ</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -735,5 +775,46 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 14,
     fontWeight: 'bold',
+  },
+  authWarningCard: {
+    width: '85%',
+    maxWidth: 320,
+    borderWidth: 1.5,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginTop: 'auto',
+    marginBottom: 'auto',
+    shadowColor: '#2F3E46',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.1,
+    shadowRadius: 15,
+    elevation: 5,
+  },
+  authWarningTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  authWarningSub: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 20,
+  },
+  authWarningActions: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  authWarningBtn: {
+    flex: 1,
+    height: 42,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

@@ -68,7 +68,7 @@ function isIngredientMatch(recipeIngName: string, fridgeIngName: string): boolea
 // GET /api/recipes - Get all recipes with match percentages based on fridge
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const userId = (req.query.userId as string) || 'usr-default';
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     
     // Get all recipes & current user ingredients
     const [recipes, fridgeItems] = await Promise.all([
@@ -128,7 +128,7 @@ router.get('/', async (req: Request, res: Response) => {
 // POST /api/recipes/favorite - Toggle favorite recipe
 router.post('/favorite', async (req: Request, res: Response) => {
   try {
-    const userId = req.body.userId || 'usr-default';
+    const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const { recipeId } = req.body;
 
     if (!recipeId) {
@@ -145,7 +145,7 @@ router.post('/favorite', async (req: Request, res: Response) => {
 // POST /api/recipes - Add a custom recipe
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const userId = req.body.userId || 'usr-default';
+    const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const { title, prepTime, difficulty, instructions, ingredients } = req.body;
 
     if (!title || !instructions || !ingredients || !Array.isArray(instructions) || !Array.isArray(ingredients)) {

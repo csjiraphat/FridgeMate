@@ -1,20 +1,29 @@
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 
-// Smart resolution for development server IP (helps Android emulator and real devices connect to server on localhost)
 const getBaseUrl = (): string => {
-  // If we are running in web browser, localhost is correct
-  if (typeof window !== 'undefined' && window.location) {
+  if (typeof window !== 'undefined' && window.location && Platform.OS === 'web') {
     return 'http://localhost:5000/api';
   }
 
-  // If mobile emulator/device, resolve host IP from debugger
   const debuggerHost = Constants.expoConfig?.hostUri;
-  const ip = debuggerHost ? debuggerHost.split(':')[0] : '127.0.0.1';
+  if (debuggerHost) {
+    const ip = debuggerHost.split(':')[0];
+    return `http://${ip}:5000/api`;
+  }
+
+  const ip = Platform.OS === 'android' ? '10.0.2.2' : '127.0.0.1';
   return `http://${ip}:5000/api`;
 };
 
 const BASE_URL = getBaseUrl();
 console.log(`[API] Resolved backend URL: ${BASE_URL}`);
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
 
 export interface Ingredient {
   id: string;
@@ -46,19 +55,64 @@ export interface Recipe {
 }
 
 export const api = {
-  // Ingredients Endpoints
-  async getIngredients(): Promise<Ingredient[]> {
-    const res = await fetch(`${BASE_URL}/ingredients`);
+  // Authentication Endpoints
+  async register(data: { email: string; password?: string; name: string }): Promise<User> {
+    const res = await fetch(`${BASE_URL}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async addIngredient(data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }): Promise<Ingredient> {
-    const res = await fetch(`${BASE_URL}/ingredients`, {
+  async login(data: { email: string; password?: string }): Promise<User> {
+    const res = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async updateProfile(data: { id: string; email: string; name: string }): Promise<User> {
+    const res = await fetch(`${BASE_URL}/auth/profile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async forgotPassword(email: string): Promise<{ message: string; tempPasswordHint?: string }> {
+    const res = await fetch(`${BASE_URL}/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json;
+  },
+
+  // Ingredients Endpoints
+  async getIngredients(userId: string): Promise<Ingredient[]> {
+    const res = await fetch(`${BASE_URL}/ingredients?userId=${userId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async addIngredient(userId: string, data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }): Promise<Ingredient> {
+    const res = await fetch(`${BASE_URL}/ingredients`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ...data })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
@@ -93,25 +147,25 @@ export const api = {
   },
 
   // Recipes Endpoints
-  async getRecipes(): Promise<Recipe[]> {
-    const res = await fetch(`${BASE_URL}/recipes`);
+  async getRecipes(userId: string): Promise<Recipe[]> {
+    const res = await fetch(`${BASE_URL}/recipes?userId=${userId}`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async toggleFavorite(recipeId: string): Promise<boolean> {
+  async toggleFavorite(userId: string, recipeId: string): Promise<boolean> {
     const res = await fetch(`${BASE_URL}/recipes/favorite`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipeId })
+      body: JSON.stringify({ userId, recipeId })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.isFavorite;
   },
 
-  async addCustomRecipe(data: {
+  async addCustomRecipe(userId: string, data: {
     title: string;
     prepTime: string;
     difficulty: string;
@@ -121,7 +175,7 @@ export const api = {
     const res = await fetch(`${BASE_URL}/recipes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
+      body: JSON.stringify({ userId, ...data })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
