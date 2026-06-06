@@ -1,24 +1,24 @@
-import React, { useState } from 'react';
+import { Colors } from '@/constants/Colors';
+import { useFridge } from '@/store/FridgeStore';
+import { Ionicons } from '@expo/vector-icons';
+import { Link, useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  Pressable,
   ActivityIndicator,
-  useColorScheme,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
 } from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
-import { Colors } from '@/constants/Colors';
-import { useRouter, Link } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 
 export default function LoginScreen() {
   const { loginUser } = useFridge();
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
   const router = useRouter();
 
@@ -57,7 +57,7 @@ export default function LoginScreen() {
     >
       <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
         <View style={styles.cardWrapper}>
-          
+
           {/* Logo Section */}
           <View style={styles.logoContainer}>
             <Text style={styles.logoIcon}>🥦</Text>

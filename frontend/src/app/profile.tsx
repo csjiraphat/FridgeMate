@@ -1,21 +1,21 @@
-import React, { useState, useMemo } from 'react';
+import { Colors } from '@/constants/Colors';
+import { useFridge } from '@/store/FridgeStore';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
 import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  Pressable,
   ActivityIndicator,
-  useColorScheme,
-  ScrollView,
+  Alert,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
 } from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
-import { Colors } from '@/constants/Colors';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 
 export default function ProfileScreen() {
   const {
@@ -23,16 +23,10 @@ export default function ProfileScreen() {
     ingredients,
     recipes,
     updateProfileUser,
-    logoutUser,
-    adminUsers,
-    adminStats,
-    banUser,
-    deleteUser,
-    toggleRecipeActive,
-    deleteRecipe
+    logoutUser
   } = useFridge();
 
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
   const router = useRouter();
 
@@ -44,13 +38,9 @@ export default function ProfileScreen() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Admin Tab State
-  const [adminTab, setAdminTab] = useState<'stats' | 'users' | 'recipes'>('stats');
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-
   // 1. Calculate stats (for normal users)
   const totalIngredients = ingredients.length;
-  
+
   const expiringSoonCount = useMemo(() => {
     return ingredients.filter(i => i.days_left !== undefined && i.days_left <= 3).length;
   }, [ingredients]);
@@ -99,95 +89,6 @@ export default function ProfileScreen() {
   const handleLogout = () => {
     logoutUser();
     router.replace('/(tabs)');
-  };
-
-  // Admin Actions with alert confirmation
-  const handleBanUser = (targetUserId: string, targetUserName: string, currentBanStatus: boolean) => {
-    const actionText = currentBanStatus ? 'ปลดแบน' : 'ระงับการใช้งาน (แบน)';
-    Alert.alert(
-      'ยืนยันการดำเนินการ',
-      `คุณต้องการที่จะ ${actionText} ผู้ใช้ "${targetUserName}" หรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ยืนยัน',
-          style: currentBanStatus ? 'default' : 'destructive',
-          onPress: async () => {
-            setActionLoading(targetUserId);
-            try {
-              await banUser(targetUserId, !currentBanStatus);
-              Alert.alert('สำเร็จ', `${actionText} ผู้ใช้งานเรียบร้อยแล้ว`);
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
-        }
-      ]
-    );
-  };
-
-  const handleDeleteUser = (targetUserId: string, targetUserName: string) => {
-    Alert.alert(
-      'ยืนยันการลบผู้ใช้',
-      `คำเตือน: การลบผู้ใช้ "${targetUserName}" จะล้างข้อมูลตู้เย็นและสูตรอาหารของเขาทั้งหมดออกจากฐานข้อมูลอย่างถาวรและไม่สามารถกู้คืนได้ คุณต้องการลบหรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ลบข้อมูลถาวร',
-          style: 'destructive',
-          onPress: async () => {
-            setActionLoading(targetUserId);
-            try {
-              await deleteUser(targetUserId);
-              Alert.alert('สำเร็จ', 'ลบผู้ใช้รายนี้ออกจากระบบสำเร็จแล้ว');
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
-        }
-      ]
-    );
-  };
-
-  const handleToggleRecipe = async (recipeId: string, title: string, currentActiveStatus: boolean) => {
-    const actionText = currentActiveStatus ? 'ปิดการใช้งานสูตร' : 'เปิดใช้งานสูตร';
-    setActionLoading(recipeId);
-    try {
-      await toggleRecipeActive(recipeId, !currentActiveStatus);
-    } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถปรับเปลี่ยนสถานะได้');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const handleDeleteRecipe = (recipeId: string, title: string) => {
-    Alert.alert(
-      'ยืนยันการลบสูตรอาหาร',
-      `คุณต้องการที่จะลบสูตรอาหารสากล "${title}" ออกจากฐานข้อมูลส่วนกลางทั้งหมดหรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ลบสูตรอาหาร',
-          style: 'destructive',
-          onPress: async () => {
-            setActionLoading(recipeId);
-            try {
-              await deleteRecipe(recipeId);
-              Alert.alert('สำเร็จ', 'ลบสูตรอาหารเรียบร้อยแล้ว');
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
-        }
-      ]
-    );
   };
 
   const isAdmin = user.role === 'admin';
@@ -262,14 +163,14 @@ export default function ProfileScreen() {
         {!isAdmin && (
           <>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>สถิติตู้เย็นของฉัน</Text>
-            
+
             <View style={styles.statsGrid}>
               <View style={[styles.statCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
                 <Ionicons name="basket-outline" size={24} color={colors.tint} />
                 <Text style={[styles.statNum, { color: colors.text }]}>{totalIngredients}</Text>
                 <Text style={[styles.statLabel, { color: colors.textMuted }]}>วัตถุดิบทั้งหมด</Text>
               </View>
-              
+
               <View style={[styles.statCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
                 <Ionicons name="warning-outline" size={24} color={colors.notification} />
                 <Text style={[styles.statNum, { color: colors.text }]}>{expiringSoonCount}</Text>
@@ -296,174 +197,7 @@ export default function ProfileScreen() {
         )}
 
         {/* --- ADMIN MODERATION PANEL --- */}
-        {isAdmin && (
-          <View style={styles.adminSection}>
-            <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 12 }]}>
-              แผงควบคุมระบบของผู้ดูแลระบบ 👑
-            </Text>
 
-            {/* Admin Segmented Tabs */}
-            <View style={[styles.tabContainer, { borderColor: colors.border }]}>
-              <Pressable
-                style={[styles.tabBtn, adminTab === 'stats' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-                onPress={() => setAdminTab('stats')}
-              >
-                <Ionicons name="bar-chart" size={16} color={adminTab === 'stats' ? '#FFF' : colors.text} />
-                <Text style={[styles.tabBtnText, { color: adminTab === 'stats' ? '#FFF' : colors.text }]}>Dashboard</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.tabBtn, adminTab === 'users' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-                onPress={() => setAdminTab('users')}
-              >
-                <Ionicons name="people" size={16} color={adminTab === 'users' ? '#FFF' : colors.text} />
-                <Text style={[styles.tabBtnText, { color: adminTab === 'users' ? '#FFF' : colors.text }]}>สมาชิก</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.tabBtn, adminTab === 'recipes' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-                onPress={() => setAdminTab('recipes')}
-              >
-                <Ionicons name="restaurant" size={16} color={adminTab === 'recipes' ? '#FFF' : colors.text} />
-                <Text style={[styles.tabBtnText, { color: adminTab === 'recipes' ? '#FFF' : colors.text }]}>สูตรอาหาร</Text>
-              </Pressable>
-            </View>
-
-            {/* Tab content 1: Dashboard Stats */}
-            {adminTab === 'stats' && (
-              <View style={styles.statsGrid}>
-                <View style={[styles.statCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                  <Ionicons name="people-outline" size={24} color={colors.tint} />
-                  <Text style={[styles.statNum, { color: colors.text }]}>{adminStats?.totalUsers ?? 0}</Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>ผู้ใช้ทั้งหมดในระบบ</Text>
-                </View>
-                
-                <View style={[styles.statCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                  <Ionicons name="basket-outline" size={24} color={colors.tint} />
-                  <Text style={[styles.statNum, { color: colors.text }]}>{adminStats?.totalIngredients ?? 0}</Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>วัตถุดิบสะสมรวม</Text>
-                </View>
-
-                <View style={[styles.statusCard, { backgroundColor: colors.cardBackground, borderColor: colors.border, minWidth: '95%' }]}>
-                  <Ionicons name="shield-checkmark" size={20} color={colors.status.fresh} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.statusTitle, { color: colors.text }]}>เซิร์ฟเวอร์ควบคุมระบบปกติ (Online)</Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                      กำลังเฝ้าสังเกตการณ์ผ่าน PostgreSQL Database พอร์ต 5000
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            )}
-
-            {/* Tab content 2: Users Moderation List */}
-            {adminTab === 'users' && (
-              <View style={styles.listContainer}>
-                {adminUsers.length === 0 ? (
-                  <Text style={[styles.emptyListText, { color: colors.textMuted }]}>ไม่พบผู้ใช้งานรายอื่นในระบบ</Text>
-                ) : (
-                  adminUsers.map((item) => (
-                    <View key={item.id} style={[styles.adminListItem, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={[styles.listItemTitle, { color: colors.text }]}>{item.name}</Text>
-                          {item.is_banned && (
-                            <View style={[styles.statusBadge, { backgroundColor: colors.notification }]}>
-                              <Text style={styles.statusBadgeText}>ถูกแบน</Text>
-                            </View>
-                          )}
-                        </View>
-                        <Text style={[styles.listItemSub, { color: colors.textMuted }]}>{item.email}</Text>
-                      </View>
-
-                      {/* Action buttons */}
-                      <View style={styles.listActionRow}>
-                        {actionLoading === item.id ? (
-                          <ActivityIndicator color={colors.tint} size="small" />
-                        ) : (
-                          <>
-                            <Pressable
-                              style={[
-                                styles.actionBtn, 
-                                { backgroundColor: item.is_banned ? colors.status.fresh : colors.notification }
-                              ]}
-                              onPress={() => handleBanUser(item.id, item.name, item.is_banned)}
-                            >
-                              <Ionicons name={item.is_banned ? 'checkmark-circle' : 'ban'} size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>{item.is_banned ? 'ปลดแบน' : 'แบน'}</Text>
-                            </Pressable>
-
-                            <Pressable
-                              style={[styles.actionBtn, { backgroundColor: '#4A5759' }]}
-                              onPress={() => handleDeleteUser(item.id, item.name)}
-                            >
-                              <Ionicons name="trash-outline" size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>ลบ</Text>
-                            </Pressable>
-                          </>
-                        )}
-                      </View>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-
-            {/* Tab content 3: Recipes Moderation List */}
-            {adminTab === 'recipes' && (
-              <View style={styles.listContainer}>
-                {recipes.length === 0 ? (
-                  <Text style={[styles.emptyListText, { color: colors.textMuted }]}>ไม่มีสูตรอาหารในระบบ</Text>
-                ) : (
-                  recipes.map((item) => (
-                    <View key={item.id} style={[styles.adminListItem, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={[styles.listItemTitle, { color: colors.text }]} numberOfLines={1}>
-                            {item.title}
-                          </Text>
-                          <View style={[styles.statusBadge, { backgroundColor: item.is_global ? colors.tint : '#8FADB0' }]}>
-                            <Text style={styles.statusBadgeText}>{item.is_global ? 'ส่วนกลาง' : 'ส่วนตัว'}</Text>
-                          </View>
-                        </View>
-                        <Text style={[styles.listItemSub, { color: colors.textMuted }]}>
-                          ระดับ: {item.difficulty} | เวลา: {item.prep_time}
-                        </Text>
-                      </View>
-
-                      {/* Action buttons */}
-                      <View style={styles.listActionRow}>
-                        {actionLoading === item.id ? (
-                          <ActivityIndicator color={colors.tint} size="small" />
-                        ) : (
-                          <>
-                            {/* Toggle Switch simulation */}
-                            <Pressable
-                              style={[
-                                styles.actionBtn, 
-                                { backgroundColor: item.is_active ? colors.status.fresh : colors.textMuted }
-                              ]}
-                              onPress={() => handleToggleRecipe(item.id, item.title, item.is_active)}
-                            >
-                              <Ionicons name={item.is_active ? 'eye-outline' : 'eye-off-outline'} size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>{item.is_active ? 'เปิดอยู่' : 'ปิดอยู่'}</Text>
-                            </Pressable>
-
-                            <Pressable
-                              style={[styles.actionBtn, { backgroundColor: colors.notification }]}
-                              onPress={() => handleDeleteRecipe(item.id, item.title)}
-                            >
-                              <Ionicons name="trash-outline" size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>ลบ</Text>
-                            </Pressable>
-                          </>
-                        )}
-                      </View>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-          </View>
-        )}
 
         {/* Logout Button */}
         <Pressable

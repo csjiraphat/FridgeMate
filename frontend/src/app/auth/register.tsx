@@ -1,24 +1,24 @@
-import React, { useState } from 'react';
+import { Colors } from '@/constants/Colors';
+import { useFridge } from '@/store/FridgeStore';
+import { Ionicons } from '@expo/vector-icons';
+import { Link, useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  Pressable,
   ActivityIndicator,
-  useColorScheme,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
 } from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
-import { Colors } from '@/constants/Colors';
-import { useRouter, Link } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 
 export default function RegisterScreen() {
   const { registerUser } = useFridge();
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
   const router = useRouter();
 
@@ -26,7 +26,7 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,7 +64,7 @@ export default function RegisterScreen() {
     >
       <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
         <View style={styles.cardWrapper}>
-          
+
           <View style={styles.logoContainer}>
             <Text style={styles.logoIcon}>🥦</Text>
             <Text style={[styles.logoText, { color: colors.text }]}>สมัครสมาชิก</Text>

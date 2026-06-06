@@ -9,7 +9,7 @@ export default function ItemDetailScreen() {
   const router = useRouter();
   const { ingredients, deleteIngredient, isLoading } = useFridge();
   
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
 
   const item = id ? ingredients.find(ing => ing.id === id) : null;

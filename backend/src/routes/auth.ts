@@ -176,7 +176,19 @@ router.post('/admin/users/:id/ban', async (req: Request, res: Response) => {
       return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
     }
 
+    const adminUser = await db.findUserById(adminId);
+    const targetUser = await db.findUserById(targetUserId);
+
     const success = await db.setUserBanStatus(targetUserId, isBanned);
+    
+    if (success && adminUser && targetUser) {
+      await db.addAuditLog(
+        adminUser.email,
+        isBanned ? 'BAN_USER' : 'UNBAN_USER',
+        `${isBanned ? 'ระงับ' : 'ปลดระงับ'}การใช้งานผู้ใช้: ${targetUser.email} (${targetUser.name})`
+      );
+    }
+
     res.json({ success, message: isBanned ? 'ระงับการใช้งานผู้ใช้เรียบร้อยแล้ว' : 'ยกเลิกการระงับผู้ใช้เรียบร้อยแล้ว' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -193,7 +205,19 @@ router.delete('/admin/users/:id', async (req: Request, res: Response) => {
       return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
     }
 
+    const adminUser = await db.findUserById(adminId);
+    const targetUser = await db.findUserById(targetUserId);
+
     const success = await db.deleteUser(targetUserId);
+
+    if (success && adminUser && targetUser) {
+      await db.addAuditLog(
+        adminUser.email,
+        'DELETE_USER',
+        `ลบผู้ใช้งานถาวรพร้อมล้างข้อมูลในตู้เย็น: ${targetUser.email} (${targetUser.name})`
+      );
+    }
+
     res.json({ success, message: 'ลบผู้ใช้รายนี้ออกจากระบบสำเร็จ' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -215,4 +239,20 @@ router.get('/admin/stats', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/auth/admin/audit-logs - Get admin audit logs (Admin only)
+router.get('/admin/audit-logs', async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    if (!await isAdminUser(adminId)) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    }
+
+    const logs = await db.getAuditLogs();
+    res.json({ success: true, data: logs });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 export default router;
+

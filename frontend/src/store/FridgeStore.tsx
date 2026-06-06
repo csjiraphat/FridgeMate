@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { api, Ingredient, Recipe, User } from '../services/api';
+import { api, Ingredient, Recipe, User, AuditLog } from '../services/api';
 
 interface FridgeContextType {
   ingredients: Ingredient[];
@@ -23,20 +23,22 @@ interface FridgeContextType {
   
   // Auth Functions
   loginUser: (email: string, password?: string) => Promise<void>;
-  registerUser: (email: string, password?: string, name: string) => Promise<void>;
+  registerUser: (email: string, password: string, name: string) => Promise<void>;
   logoutUser: () => void;
   updateProfileUser: (email: string, name: string) => Promise<void>;
   forgotPasswordUser: (email: string) => Promise<{ message: string; tempPasswordHint?: string }>;
 
   // Admin Properties & Controls
   adminUsers: User[];
-  adminStats: { totalUsers: number; totalIngredients: number } | null;
+  adminStats: { totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number } | null;
+  adminAuditLogs: AuditLog[];
   loadAdminData: () => Promise<void>;
   banUser: (targetUserId: string, isBanned: boolean) => Promise<void>;
   deleteUser: (targetUserId: string) => Promise<void>;
   toggleRecipeActive: (recipeId: string, isActive: boolean) => Promise<void>;
   deleteRecipe: (recipeId: string) => Promise<void>;
 }
+
 
 const FridgeContext = createContext<FridgeContextType | undefined>(undefined);
 
@@ -50,7 +52,9 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Admin States
   const [adminUsers, setAdminUsers] = useState<User[]>([]);
-  const [adminStats, setAdminStats] = useState<{ totalUsers: number; totalIngredients: number } | null>(null);
+  const [adminStats, setAdminStats] = useState<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number } | null>(null);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AuditLog[]>([]);
+
 
   // Load all ingredients and recipes using the active userId ('guest' or authenticated UUID)
   const refreshData = useCallback(async () => {
@@ -116,7 +120,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  const registerUser = async (email: string, password?: string, name: string) => {
+  const registerUser = async (email: string, password: string, name: string) => {
     try {
       setError(null);
       const registeredUser = await api.register({ email, password, name });
@@ -231,16 +235,19 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const loadAdminData = useCallback(async () => {
     if (!user || user.role !== 'admin') return;
     try {
-      const [usersList, stats] = await Promise.all([
+      const [usersList, stats, logs] = await Promise.all([
         api.adminGetUsers(user.id),
-        api.adminGetStats(user.id)
+        api.adminGetStats(user.id),
+        api.adminGetAuditLogs(user.id).catch(() => [] as AuditLog[])
       ]);
       setAdminUsers(usersList);
       setAdminStats(stats);
+      setAdminAuditLogs(logs);
     } catch (err) {
       console.error('[Store] Error loading admin data:', err);
     }
   }, [user]);
+
 
   const banUser = async (targetUserId: string, isBanned: boolean) => {
     if (!user || user.role !== 'admin') return;
@@ -269,6 +276,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       await api.adminToggleRecipe(user.id, recipeId, isActive);
       await refreshData();
+      await loadAdminData();
     } catch (err: any) {
       setError(err.message || 'ไม่สามารถเปลี่ยนสถานะสูตรอาหารได้');
       throw err;
@@ -280,11 +288,13 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       await api.adminDeleteRecipe(user.id, recipeId);
       await refreshData();
+      await loadAdminData();
     } catch (err: any) {
       setError(err.message || 'ไม่สามารถลบสูตรอาหารได้');
       throw err;
     }
   };
+
 
   // Auto load admin data if logged in as admin
   useEffect(() => {
@@ -293,8 +303,10 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } else {
       setAdminUsers([]);
       setAdminStats(null);
+      setAdminAuditLogs([]);
     }
   }, [user, loadAdminData]);
+
 
   return (
     <FridgeContext.Provider
@@ -318,6 +330,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         forgotPasswordUser,
         adminUsers,
         adminStats,
+        adminAuditLogs,
         loadAdminData,
         banUser,
         deleteUser,

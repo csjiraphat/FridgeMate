@@ -18,7 +18,7 @@ const CATEGORIES = [
 export default function AddItemScreen() {
   const router = useRouter();
   const { addIngredient } = useFridge();
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
 
   const [name, setName] = useState('');

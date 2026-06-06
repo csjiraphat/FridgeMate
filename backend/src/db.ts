@@ -41,6 +41,15 @@ export interface Recipe {
   ingredients?: { name: string; amount: string }[];
 }
 
+export interface AuditLog {
+  id: string;
+  admin_email: string;
+  action: string;
+  details: string;
+  created_at: string;
+}
+
+
 // Default global recipes
 const DEFAULT_RECIPES: Recipe[] = [
   {
@@ -152,8 +161,14 @@ export interface IDatabase {
   deleteUser(userId: string): Promise<boolean>;
   setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean>;
   deleteRecipe(recipeId: string): Promise<boolean>;
-  getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }>;
+  getAdminStats(): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }>;
+
+  
+  // Audit Logs Methods
+  addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean>;
+  getAuditLogs(): Promise<AuditLog[]>;
 }
+
 
 // PostgreSQL Implementation
 class PostgresDatabase implements IDatabase {
@@ -162,7 +177,24 @@ class PostgresDatabase implements IDatabase {
   constructor(connectionString: string) {
     this.pool = new Pool({ connectionString });
     console.log('[Database] Initialized PostgreSQL connection pool');
+    this.initAuditLogTable().catch(err => {
+      console.error('[Database] Failed to initialize audit_logs table:', err.message);
+    });
   }
+
+  private async initAuditLogTable() {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        admin_email VARCHAR(255) NOT NULL,
+        action VARCHAR(100) NOT NULL,
+        details TEXT NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    console.log('[Database] Checked/created audit_logs table successfully');
+  }
+
 
   // User Auth
   // User Auth
@@ -368,15 +400,34 @@ class PostgresDatabase implements IDatabase {
     return (res.rowCount ?? 0) > 0;
   }
 
-  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+  async getAdminStats(): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
     const usersRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM users WHERE role != 'admin'");
-    const ingRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM ingredients");
+    const disabledRecipesRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM recipes WHERE is_global = TRUE AND is_active = FALSE");
+    const recRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM recipes WHERE is_global = TRUE");
+    const bannedRes = await this.pool.query("SELECT COUNT(*)::integer as count FROM users WHERE is_banned = TRUE");
     return {
       totalUsers: usersRes.rows[0].count || 0,
-      totalIngredients: ingRes.rows[0].count || 0
+      disabledRecipesCount: disabledRecipesRes.rows[0].count || 0,
+      totalRecipes: recRes.rows[0].count || 0,
+      bannedUsersCount: bannedRes.rows[0].count || 0
     };
   }
+
+
+  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
+    const res = await this.pool.query(
+      "INSERT INTO audit_logs (admin_email, action, details) VALUES ($1, $2, $3)",
+      [adminEmail, action, details]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getAuditLogs(): Promise<AuditLog[]> {
+    const res = await this.pool.query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100");
+    return res.rows;
+  }
 }
+
 
 // In-Memory JSON Fallback Implementation
 class MockDatabase implements IDatabase {
@@ -384,6 +435,7 @@ class MockDatabase implements IDatabase {
   private ingredients: Ingredient[] = [];
   private recipes: Recipe[] = [];
   private favorites: Set<string> = new Set();
+  private auditLogs: AuditLog[] = [];
   private dbPath: string;
 
   constructor() {
@@ -406,6 +458,8 @@ class MockDatabase implements IDatabase {
           this.recipes = [...DEFAULT_RECIPES, ...customRecipes];
         }
         if (data.favorites) this.favorites = new Set(data.favorites);
+        if (data.auditLogs) this.auditLogs = data.auditLogs;
+
       } else {
         // Initial setup
         const defaultUser: User = {
@@ -512,13 +566,15 @@ class MockDatabase implements IDatabase {
         users: this.users,
         ingredients: this.ingredients,
         recipes: this.recipes,
-        favorites: Array.from(this.favorites)
+        favorites: Array.from(this.favorites),
+        auditLogs: this.auditLogs
       };
       fs.writeFileSync(this.dbPath, JSON.stringify(dataToSave, null, 2), 'utf8');
     } catch (err) {
       console.error('[Database] Error saving JSON DB file', err);
     }
   }
+
 
   // User Auth
   async createUser(email: string, passwordHash: string, name: string): Promise<User> {
@@ -733,13 +789,37 @@ class MockDatabase implements IDatabase {
     return this.recipes.length < initialLength;
   }
 
-  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+  async getAdminStats(): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
     return {
       totalUsers: this.users.filter(u => u.role !== 'admin').length,
-      totalIngredients: this.ingredients.length
+      disabledRecipesCount: this.recipes.filter(r => r.is_global && !r.is_active).length,
+      totalRecipes: this.recipes.filter(r => r.is_global).length,
+      bannedUsersCount: this.users.filter(u => u.is_banned).length
     };
   }
+
+
+  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
+    const newLog: AuditLog = {
+      id: `log-${Math.random().toString(36).substring(2, 9)}`,
+      admin_email: adminEmail,
+      action,
+      details,
+      created_at: new Date().toISOString()
+    };
+    this.auditLogs.unshift(newLog);
+    if (this.auditLogs.length > 100) {
+      this.auditLogs = this.auditLogs.slice(0, 100);
+    }
+    this.saveData();
+    return true;
+  }
+
+  async getAuditLogs(): Promise<AuditLog[]> {
+    return this.auditLogs;
+  }
 }
+
 
 // DUAL DATABASE DELEGATOR PROXY
 // Routes guest requests to Mock JSON DB and member requests to PostgreSQL DB
@@ -879,10 +959,20 @@ class DualDatabase implements IDatabase {
     return db.deleteRecipe(recipeId);
   }
 
-  async getAdminStats(): Promise<{ totalUsers: number; totalIngredients: number }> {
+  async getAdminStats(): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
     return (this.pgDb || this.mockDb).getAdminStats();
   }
+
+
+  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
+    return (this.pgDb || this.mockDb).addAuditLog(adminEmail, action, details);
+  }
+
+  async getAuditLogs(): Promise<AuditLog[]> {
+    return (this.pgDb || this.mockDb).getAuditLogs();
+  }
 }
+
 
 // Global active database instance selection
 let dbInstance: IDatabase;

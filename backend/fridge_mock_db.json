@@ -43,6 +43,237 @@
       "expiry_date": "2026-06-08",
       "added_at": "2026-06-05T10:38:44.626Z",
       "updated_at": "2026-06-05T10:38:44.626Z"
+    },
+    {
+      "id": "ing-seed-nx6du21",
+      "user_id": "usr-seed-l10rtyd",
+      "name": "เนื้อหมูบด",
+      "category": "Meat",
+      "quantity": 500,
+      "unit": "กรัม",
+      "expiry_date": "2026-06-09",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-z2w9keh",
+      "user_id": "usr-seed-l10rtyd",
+      "name": "ใบกะเพราเด็ด",
+      "category": "Vegetables",
+      "quantity": 1,
+      "unit": "ห่อ",
+      "expiry_date": "2026-06-08",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-pq8y3pp",
+      "user_id": "usr-seed-l10rtyd",
+      "name": "พริกขี้หนูสวน",
+      "category": "Vegetables",
+      "quantity": 150,
+      "unit": "กรัม",
+      "expiry_date": "2026-06-11",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-ehfs16i",
+      "user_id": "usr-seed-l10rtyd",
+      "name": "กระเทียมแกะกลีบ",
+      "category": "Vegetables",
+      "quantity": 200,
+      "unit": "กรัม",
+      "expiry_date": "2026-07-06",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-ewcerks",
+      "user_id": "usr-seed-xgwoaps",
+      "name": "กุ้งสดแกะเปลือก",
+      "category": "Seafood",
+      "quantity": 300,
+      "unit": "กรัม",
+      "expiry_date": "2026-06-08",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-6y3zqiz",
+      "user_id": "usr-seed-xgwoaps",
+      "name": "ผักสลัดคอส",
+      "category": "Vegetables",
+      "quantity": 1,
+      "unit": "แพ็ค",
+      "expiry_date": "2026-06-10",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-8nbtr9i",
+      "user_id": "usr-seed-xgwoaps",
+      "name": "มะเขือเทศเชอร์รี่",
+      "category": "Fruits",
+      "quantity": 10,
+      "unit": "ลูก",
+      "expiry_date": "2026-06-13",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-9krx832",
+      "user_id": "usr-seed-xgwoaps",
+      "name": "แอปเปิ้ลฟูจิ",
+      "category": "Fruits",
+      "quantity": 4,
+      "unit": "ลูก",
+      "expiry_date": "2026-06-20",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-botmw6f",
+      "user_id": "usr-seed-rs0npaq",
+      "name": "นมสดพาสเจอร์ไรส์",
+      "category": "Dairy",
+      "quantity": 1,
+      "unit": "ขวด",
+      "expiry_date": "2026-06-11",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-44ue2ue",
+      "user_id": "usr-seed-rs0npaq",
+      "name": "ไข่ไก่สดเบอร์ 0",
+      "category": "Dairy",
+      "quantity": 10,
+      "unit": "ฟอง",
+      "expiry_date": "2026-06-21",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-ku9z2l9",
+      "user_id": "usr-seed-rs0npaq",
+      "name": "เบคอนรมควัน",
+      "category": "Meat",
+      "quantity": 250,
+      "unit": "กรัม",
+      "expiry_date": "2026-06-16",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-ojxswr3",
+      "user_id": "usr-seed-rs0npaq",
+      "name": "เนยเค็มแท้",
+      "category": "Dairy",
+      "quantity": 1,
+      "unit": "ก้อน",
+      "expiry_date": "2026-07-21",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-u6cuqrl",
+      "user_id": "usr-seed-rs0npaq",
+      "name": "เชดดาร์ชีสแผ่น",
+      "category": "Dairy",
+      "quantity": 1,
+      "unit": "แพ็ค",
+      "expiry_date": "2026-06-26",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-vs3kt0m",
+      "user_id": "usr-seed-04399uh",
+      "name": "สตรอว์เบอร์รีสด",
+      "category": "Fruits",
+      "quantity": 1,
+      "unit": "กล่อง",
+      "expiry_date": "2026-06-09",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-xrgm360",
+      "user_id": "usr-seed-04399uh",
+      "name": "วิปปิ้งครีมเหลว",
+      "category": "Dairy",
+      "quantity": 1,
+      "unit": "กล่อง",
+      "expiry_date": "2026-06-14",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-pd5gb45",
+      "user_id": "usr-seed-04399uh",
+      "name": "บลูเบอร์รี่สด",
+      "category": "Fruits",
+      "quantity": 1,
+      "unit": "กล่อง",
+      "expiry_date": "2026-06-11",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-lw3lk9n",
+      "user_id": "usr-seed-04399uh",
+      "name": "ช็อกโกแลตบาร์ 70%",
+      "category": "Pantry",
+      "quantity": 2,
+      "unit": "แท่ง",
+      "expiry_date": "2026-08-05",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-qk6kypk",
+      "user_id": "usr-seed-alxik39",
+      "name": "เฟรนช์ฟรายส์แช่แข็ง",
+      "category": "Frozen",
+      "quantity": 1,
+      "unit": "กิโลกรัม",
+      "expiry_date": "2026-09-04",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-9igv4x4",
+      "user_id": "usr-seed-alxik39",
+      "name": "นักเก็ตไก่แช่แข็ง",
+      "category": "Frozen",
+      "quantity": 500,
+      "unit": "กรัม",
+      "expiry_date": "2026-08-05",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-jgwp892",
+      "user_id": "usr-seed-alxik39",
+      "name": "บะหมี่กึ่งสำเร็จรูปรสต้มยำ",
+      "category": "Pantry",
+      "quantity": 5,
+      "unit": "ซอง",
+      "expiry_date": "2026-12-03",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-seed-9rejyu0",
+      "user_id": "usr-seed-alxik39",
+      "name": "น้ำอัดลมกระป๋อง",
+      "category": "Pantry",
+      "quantity": 6,
+      "unit": "กระป๋อง",
+      "expiry_date": "2026-10-04",
+      "added_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
     }
   ],
   "recipes": [
@@ -178,5 +409,57 @@
       ]
     }
   ],
-  "favorites": []
+  "favorites": [],
+  "users": [
+    {
+      "id": "usr-seed-l10rtyd",
+      "email": "somchai@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมชาย ชอบผัดกะเพรา",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "usr-seed-xgwoaps",
+      "email": "somsri@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมศรี สายสุขภาพ",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "usr-seed-rs0npaq",
+      "email": "john@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "จอห์น อเมริกันสไตล์",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "usr-seed-04399uh",
+      "email": "lisa@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "ลิซ่า เบเกอรี่เลิฟเวอร์",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "usr-seed-alxik39",
+      "email": "somkiat@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมเกียรติ เด็กหอสายด่วน",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z"
+    }
+  ]
 }

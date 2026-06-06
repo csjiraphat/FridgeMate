@@ -3,7 +3,7 @@ import { StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { Colors } from '@/constants/Colors';
 
 export default function NotFoundScreen() {
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
 
   return (

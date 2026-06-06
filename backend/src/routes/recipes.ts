@@ -175,6 +175,17 @@ router.post('/', async (req: Request, res: Response) => {
       isGlobal
     );
 
+    if (newRecipe && isGlobal) {
+      const adminUser = await db.findUserById(userId);
+      if (adminUser) {
+        await db.addAuditLog(
+          adminUser.email,
+          'CREATE_RECIPE',
+          `สร้างสูตรอาหารส่วนกลาง: ${title}`
+        );
+      }
+    }
+
     res.status(201).json({ success: true, data: newRecipe });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -192,7 +203,21 @@ router.put('/admin/:id/toggle', async (req: Request, res: Response) => {
       return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
     }
 
+    const adminUser = await db.findUserById(adminId);
+    const allRecipes = await db.getRecipes(adminId);
+    const targetRecipe = allRecipes.find(r => r.id === recipeId);
+    const recipeTitle = targetRecipe ? targetRecipe.title : 'ไม่ระบุชื่อ';
+
     const success = await db.setRecipeActiveStatus(recipeId, isActive);
+
+    if (success && adminUser) {
+      await db.addAuditLog(
+        adminUser.email,
+        isActive ? 'ACTIVATE_RECIPE' : 'DEACTIVATE_RECIPE',
+        `${isActive ? 'เปิด' : 'ปิด'}การใช้งานสูตรอาหาร: ${recipeTitle}`
+      );
+    }
+
     res.json({ success, message: isActive ? 'เปิดใช้งานสูตรอาหารเรียบร้อยแล้ว' : 'ปิดใช้งานสูตรอาหารเรียบร้อยแล้ว' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -209,11 +234,26 @@ router.delete('/admin/:id', async (req: Request, res: Response) => {
       return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
     }
 
+    const adminUser = await db.findUserById(adminId);
+    const allRecipes = await db.getRecipes(adminId);
+    const targetRecipe = allRecipes.find(r => r.id === recipeId);
+    const recipeTitle = targetRecipe ? targetRecipe.title : 'ไม่ระบุชื่อ';
+
     const success = await db.deleteRecipe(recipeId);
+
+    if (success && adminUser) {
+      await db.addAuditLog(
+        adminUser.email,
+        'DELETE_RECIPE',
+        `ลบสูตรอาหารส่วนกลางอย่างถาวร: ${recipeTitle}`
+      );
+    }
+
     res.json({ success, message: 'ลบสูตรอาหารออกจากระบบสำเร็จ' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
+
 
 export default router;

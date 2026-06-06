@@ -1,20 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  Pressable,
-  ActivityIndicator,
-  Animated,
-  useColorScheme,
-  TextInput,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
+import { useFridge } from '@/store/FridgeStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
+} from 'react-native';
 
 // Scanning presets matching backend mappings
 const QR_PRESETS = [
@@ -27,7 +27,7 @@ const QR_PRESETS = [
 
 export default function ScanScreen() {
   const { qrLookup, addIngredient } = useFridge();
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
   const router = useRouter();
 
@@ -79,12 +79,12 @@ export default function ScanScreen() {
     setIsLoading(true);
     setErrorMsg(null);
     setIsScanning(false);
-    
+
     try {
       // Query backend to resolve QR package details
       const result = await qrLookup(code);
       setScannedResult(result);
-      
+
       // Load details into editor
       setEditName(result.name);
       setEditQty(result.quantity.toString());

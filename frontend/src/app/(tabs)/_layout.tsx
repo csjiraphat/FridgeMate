@@ -1,12 +1,14 @@
-import { Tabs } from 'expo-router';
-import React from 'react';
-import { useColorScheme, Platform, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '@/constants/Colors';
+import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router';
+import { Platform, useColorScheme, View } from 'react-native';
+import { useFridge } from '@/store/FridgeStore';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme() ?? 'light';
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
+  const { user } = useFridge();
+  const isAdmin = user?.role === 'admin';
 
   return (
     <Tabs
@@ -43,11 +45,11 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'วัตถุดิบทั้งหมด',
-          tabBarLabel: 'ของในตู้เย็น',
+          title: isAdmin ? 'แผงควบคุมระบบ' : 'วัตถุดิบทั้งหมด',
+          tabBarLabel: isAdmin ? 'แดชบอร์ด' : 'ของในตู้เย็น',
           headerShown: false, // We will build a custom header on the dashboard
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'basket' : 'basket-outline'} size={24} color={color} />
+            <Ionicons name={focused ? (isAdmin ? 'stats-chart' : 'basket') : (isAdmin ? 'stats-chart-outline' : 'basket-outline')} size={24} color={color} />
           ),
         }}
       />
@@ -55,7 +57,8 @@ export default function TabLayout() {
         name="scan"
         options={{
           title: 'สแกน QR บรรจุภัณฑ์',
-          tabBarLabel: 'สแกน QR',
+          tabBarLabel: '',
+          tabBarButton: isAdmin ? () => null : undefined, // ซ่อนแท็บสแกนสำหรับแอดมินโดยสมบูรณ์
           tabBarIcon: ({ color, focused }) => (
             <View
               style={{
@@ -91,3 +94,4 @@ export default function TabLayout() {
     </Tabs>
   );
 }
+

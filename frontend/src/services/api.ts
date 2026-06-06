@@ -25,6 +25,8 @@ export interface User {
   name: string;
   role: string; // 'user' หรือ 'admin'
   is_banned: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface Ingredient {
@@ -55,6 +57,16 @@ export interface Recipe {
   matchPercentage: number;
   matchedIngredients: string[];
   missingIngredients: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  admin_email: string;
+  action: string;
+  details: string;
+  created_at: string;
 }
 
 export const api = {
@@ -239,10 +251,18 @@ export const api = {
     return true;
   },
 
-  async adminGetStats(adminId: string): Promise<{ totalUsers: number; totalIngredients: number }> {
+  async adminGetStats(adminId: string): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
     const res = await fetch(`${BASE_URL}/auth/admin/stats?adminId=${adminId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async adminGetAuditLogs(adminId: string): Promise<AuditLog[]> {
+    const res = await fetch(`${BASE_URL}/auth/admin/audit-logs?adminId=${adminId}`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   }
 };
+
