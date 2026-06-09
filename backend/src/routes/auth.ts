@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import * as https from 'https';
 import { getDatabase } from '../db';
 
 const router = Router();
@@ -105,6 +106,76 @@ router.put('/profile', async (req: Request, res: Response) => {
   }
 });
 
+// Helper to send email via Resend API
+async function sendEmailWithResend(to: string, tempPassword: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    console.warn('[AUTH SYSTEM] Missing RESEND_API_KEY. Skip sending email.');
+    return false;
+  }
+
+  const recipient = process.env.TEST_EMAIL_RECIPIENT || to;
+  if (process.env.TEST_EMAIL_RECIPIENT) {
+    console.log(`[AUTH SYSTEM] Redirecting email from ${to} to test recipient: ${recipient}`);
+  }
+
+  const postData = JSON.stringify({
+    from: 'FridgeMate <onboarding@resend.dev>',
+    to: [recipient],
+    subject: 'รหัสผ่านชั่วคราวสำหรับเข้าใช้งาน FridgeMate',
+    html: `
+      <div style="font-family: sans-serif; padding: 20px; color: #2F3E46; background-color: #F9F6F0; border-radius: 12px; border: 1px solid #EBE7DF; max-width: 500px; margin: 0 auto;">
+        <h2 style="color: #C6A880; border-bottom: 2px solid #EBE7DF; padding-bottom: 10px; margin-top: 0;">รหัสผ่านชั่วคราวของคุณได้รับการรีเซ็ตแล้ว 🔑</h2>
+        <p>เรียนผู้ใช้งาน FridgeMate,</p>
+        <p>คุณได้ทำการร้องขอกู้คืนรหัสผ่าน ระบบจึงได้ออกรหัสผ่านชั่วคราวสำหรับเข้าสู่ระบบใหม่ดังนี้:</p>
+        <div style="background-color: #FFFFFF; border: 1.5px solid #EBE7DF; padding: 16px; border-radius: 8px; text-align: center; margin: 24px 0;">
+          <span style="font-size: 24px; font-weight: bold; letter-spacing: 1.5px; color: #E07A5F;">${tempPassword}</span>
+        </div>
+        <p style="color: #E07A5F; font-weight: bold; font-size: 13px;">* ข้อสำคัญ: เมื่อล็อกอินด้วยรหัสผ่านชั่วคราวนี้ ระบบจะบังคับให้คุณเปลี่ยนเป็นรหัสผ่านใหม่ทันทีก่อนการใช้งาน</p>
+        <p style="margin-top: 24px; border-top: 1px solid #EBE7DF; padding-top: 12px; font-size: 12px; color: #8FADB0;">
+          ขอแสดงความนับถือ,<br/>ทีมงาน FridgeMate
+        </p>
+      </div>
+    `
+  });
+
+  return new Promise((resolve) => {
+    const options = {
+      hostname: 'api.resend.com',
+      port: 443,
+      path: '/emails',
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(postData)
+      }
+    };
+
+    const req = https.request(options, (res) => {
+      let body = '';
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+          console.log(`[AUTH SYSTEM] Email sent successfully via Resend to: ${to}`);
+          resolve(true);
+        } else {
+          console.error(`[AUTH SYSTEM] Resend returned error status ${res.statusCode}:`, body);
+          resolve(false);
+        }
+      });
+    });
+
+    req.on('error', (e) => {
+      console.error('[AUTH SYSTEM] Failed to send email via Resend:', e);
+      resolve(false);
+    });
+
+    req.write(postData);
+    req.end();
+  });
+}
+
 // POST /api/auth/forgot-password - Recovery (simulates reset code)
 router.post('/forgot-password', async (req: Request, res: Response) => {
   try {
@@ -125,19 +196,61 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
     const passwordHash = await bcrypt.hash(tempPassword, salt);
 
     // Reset password in DB
-    await db.resetUserPassword(user.id, passwordHash);
+    await db.resetUserPassword(user.id, passwordHash, true);
 
     // Print to server console for development simulation
     console.log('\n=============================================');
     console.log(`[AUTH SYSTEM] รหัสผ่านชั่วคราวสำหรับ ${user.email} คือ: ${tempPassword}`);
     console.log('=============================================\n');
 
+    // Send actual email via Resend platform
+    await sendEmailWithResend(user.email, tempPassword);
+
     res.json({
       success: true,
-      message: 'รหัสผ่านใหม่ถูกสร้างแล้วชั่วคราว กรุณาตรวจสอบคอนโซลหลังบ้านเพื่อนำรหัสไปใช้ล็อกอินเปลี่ยนรหัสผ่าน',
-      // We also return a hint in response for easy testing
-      tempPasswordHint: tempPassword
+      message: 'ระบบได้ส่งรหัสผ่านชั่วคราวไปยังอีเมลของท่านเรียบร้อยแล้ว กรุณาตรวจสอบกล่องจดหมายของคุณ'
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// POST /api/auth/change-password - Change password from profile or forced reset
+router.post('/change-password', async (req: Request, res: Response) => {
+  try {
+    const { userId, currentPassword, newPassword } = req.body;
+
+    if (!userId || !currentPassword || !newPassword) {
+      return res.status(400).json({ success: false, error: 'กรุณากรอกข้อมูลให้ครบถ้วน (รหัสผ่านปัจจุบัน, รหัสผ่านใหม่)' });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, error: 'รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+    }
+
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'ไม่พบผู้ใช้ในระบบ' });
+    }
+
+    // Verify current password
+    const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
+    if (!isMatch) {
+      return res.status(400).json({ success: false, error: 'รหัสผ่านปัจจุบันไม่ถูกต้อง' });
+    }
+
+    // Hash new password
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(newPassword, salt);
+
+    // Update in DB (clearing requires_password_change)
+    const success = await db.resetUserPassword(user.id, passwordHash, false);
+
+    if (!success) {
+      return res.status(500).json({ success: false, error: 'เกิดข้อผิดพลาดในการเปลี่ยนรหัสผ่าน' });
+    }
+
+    res.json({ success: true, message: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

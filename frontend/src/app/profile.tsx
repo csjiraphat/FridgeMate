@@ -23,7 +23,8 @@ export default function ProfileScreen() {
     ingredients,
     recipes,
     updateProfileUser,
-    logoutUser
+    logoutUser,
+    changePasswordUser
   } = useFridge();
 
   const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
@@ -37,6 +38,49 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  // Change password state
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+
+  const handleChangePassword = async () => {
+    if (!currentPassword.trim() || !newPassword.trim() || !confirmNewPassword.trim()) {
+      setPasswordError('กรุณากรอกข้อมูลให้ครบถ้วน');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError('รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน');
+      return;
+    }
+
+    setPasswordLoading(true);
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    try {
+      await changePasswordUser(currentPassword, newPassword);
+      setPasswordSuccess('เปลี่ยนรหัสผ่านสำเร็จแล้ว');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setTimeout(() => setShowPasswordForm(false), 2000);
+    } catch (err: any) {
+      setPasswordError(err.message || 'ไม่สามารถเปลี่ยนรหัสผ่านได้');
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
 
   // 1. Calculate stats (for normal users)
   const totalIngredients = ingredients.length;
@@ -157,6 +201,101 @@ export default function ProfileScreen() {
           )}
 
           {success && <Text style={[styles.successText, { color: colors.status.fresh }]}>{success}</Text>}
+        </View>
+
+        {/* Change Password Card */}
+        <View style={[styles.profileCard, { backgroundColor: colors.cardBackground, borderColor: colors.border, marginTop: 10 }]}>
+          <Pressable
+            style={styles.accordionHeader}
+            onPress={() => {
+              setShowPasswordForm(!showPasswordForm);
+              setPasswordError(null);
+              setPasswordSuccess(null);
+            }}
+          >
+            <View style={styles.accordionTitleRow}>
+              <Ionicons name="lock-closed-outline" size={20} color={colors.text} />
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0, marginLeft: 4 }]}>เปลี่ยนรหัสผ่านใหม่</Text>
+            </View>
+            <Ionicons
+              name={showPasswordForm ? 'chevron-up-outline' : 'chevron-down-outline'}
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
+
+          {showPasswordForm && (
+            <View style={[styles.editorContainer, { borderTopColor: colors.border }]}>
+              {passwordError && <Text style={[styles.errorText, { color: colors.notification }]}>{passwordError}</Text>}
+              {passwordSuccess && <Text style={[styles.successText, { color: colors.status.fresh, marginTop: 0, marginBottom: 10 }]}>{passwordSuccess}</Text>}
+
+              <View style={styles.formGroup}>
+                <Text style={[styles.label, { color: colors.textMuted }]}>รหัสผ่านปัจจุบัน</Text>
+                <View style={[styles.passwordInputWrapper, { borderColor: colors.border, backgroundColor: colors.background }]}>
+                  <TextInput
+                    style={[styles.passwordInput, { color: colors.text }]}
+                    placeholder="ป้อนรหัสผ่านปัจจุบัน"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showCurrent}
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                    autoCapitalize="none"
+                  />
+                  <Pressable onPress={() => setShowCurrent(!showCurrent)} style={styles.eyeBtn}>
+                    <Ionicons name={showCurrent ? 'eye-off-outline' : 'eye-outline'} size={18} color={colors.textMuted} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={[styles.label, { color: colors.textMuted }]}>รหัสผ่านใหม่</Text>
+                <View style={[styles.passwordInputWrapper, { borderColor: colors.border, backgroundColor: colors.background }]}>
+                  <TextInput
+                    style={[styles.passwordInput, { color: colors.text }]}
+                    placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showNew}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    autoCapitalize="none"
+                  />
+                  <Pressable onPress={() => setShowNew(!showNew)} style={styles.eyeBtn}>
+                    <Ionicons name={showNew ? 'eye-off-outline' : 'eye-outline'} size={18} color={colors.textMuted} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={[styles.label, { color: colors.textMuted }]}>ยืนยันรหัสผ่านใหม่</Text>
+                <View style={[styles.passwordInputWrapper, { borderColor: colors.border, backgroundColor: colors.background }]}>
+                  <TextInput
+                    style={[styles.passwordInput, { color: colors.text }]}
+                    placeholder="ป้อนรหัสผ่านใหม่อีกครั้งเพื่อยืนยัน"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showConfirm}
+                    value={confirmNewPassword}
+                    onChangeText={setConfirmNewPassword}
+                    autoCapitalize="none"
+                  />
+                  <Pressable onPress={() => setShowConfirm(!showConfirm)} style={styles.eyeBtn}>
+                    <Ionicons name={showConfirm ? 'eye-off-outline' : 'eye-outline'} size={18} color={colors.textMuted} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <Pressable
+                style={[styles.primaryBtn, { backgroundColor: colors.tint, marginTop: 8 }]}
+                onPress={handleChangePassword}
+                disabled={passwordLoading}
+              >
+                {passwordLoading ? (
+                  <ActivityIndicator color="#FFF" size="small" />
+                ) : (
+                  <Text style={styles.btnText}>บันทึกรหัสผ่านใหม่</Text>
+                )}
+              </Pressable>
+            </View>
+          )}
         </View>
 
         {/* --- NORMAL USER INTERFACE --- */}
@@ -466,5 +605,31 @@ const styles = StyleSheet.create({
   logoutText: {
     fontSize: 14,
     fontWeight: 'bold',
+  },
+  accordionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  accordionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  passwordInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+  },
+  passwordInput: {
+    flex: 1,
+    height: 42,
+    fontSize: 14,
+  },
+  eyeBtn: {
+    padding: 6,
   },
 });

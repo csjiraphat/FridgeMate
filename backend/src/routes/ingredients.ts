@@ -1,8 +1,57 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
+import { parseFallback } from '../utils/fallbackParser';
 
 const router = Router();
 const db = getDatabase();
+
+// Helper function to call Gemini API with exponential backoff retry for transient errors (503, 429)
+async function callGeminiWithRetry(prompt: string, apiKey: string, model: string = 'gemini-2.5-flash', retries = 3, delay = 500): Promise<any> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json'
+            }
+          })
+        }
+      );
+
+      // If rate limited or service overloaded, retry
+      if (response.status === 429 || response.status === 503) {
+        if (i === retries - 1) {
+          throw new Error(`Gemini API returned status ${response.status} after ${retries} attempts`);
+        }
+        console.warn(`[Classifier] Gemini API status ${response.status}, retrying in ${delay}ms... (Attempt ${i + 1}/${retries})`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        delay *= 2;
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Gemini API error status: ${response.status}`);
+      }
+
+      const json = await response.json();
+      return json;
+    } catch (err: any) {
+      if (i === retries - 1) {
+        throw err;
+      }
+      console.warn(`[Classifier] Gemini API call failed: ${err.message}, retrying in ${delay}ms... (Attempt ${i + 1}/${retries})`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+      delay *= 2;
+    }
+  }
+}
 
 // Pre-defined QR Code mappings for simulated packaging scans
 const QR_MOCK_DATA: Record<string, { name: string; category: string; quantity: number; unit: string; expiryDays: number }> = {
@@ -82,6 +131,111 @@ router.get('/scan', (req: Request, res: Response) => {
   });
 });
 
+// GET /api/ingredients/classify/all - Get all community-learned classifications
+router.get('/classify/all', async (req: Request, res: Response) => {
+  try {
+    const list = await db.getAllClassifications();
+    res.json({ success: true, data: list });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// GET /api/ingredients/classify - Semantic AI classification using Gemini API
+router.get('/classify', async (req: Request, res: Response) => {
+  const name = req.query.name as string;
+  if (!name) {
+    return res.status(400).json({ success: false, error: 'Name parameter is required' });
+  }
+
+  const cleanedName = name.trim().toLowerCase();
+
+  try {
+    // 1. Check database dictionary/cache first
+    const cached = await db.getClassification(cleanedName);
+    if (cached) {
+      return res.json({
+        success: true,
+        source: 'database',
+        data: cached
+      });
+    }
+  } catch (dbErr: any) {
+    console.warn('[Classifier DB Error]', dbErr.message);
+    // Continue if DB lookup fails
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    // Graceful fallback to server-side parser if key is not configured
+    const fallback = parseFallback(cleanedName);
+    return res.json({
+      success: true,
+      source: 'fallback',
+      data: fallback
+    });
+  }
+
+  try {
+    const prompt = `You are an expert Thai food ingredients parser. Analyze the ingredient name: "${cleanedName}" and return a JSON object with:
+{
+  "category": "Dairy" | "Meat" | "Seafood" | "Fruits" | "Vegetables" | "Frozen" | "Pantry",
+  "unit": string (default unit for this ingredient in Thai cooking, e.g., "ฟอง", "กรัม", "หัว", "ชิ้น", "ขวด"),
+  "expiryDays": number (expected shelf life in days under refrigeration or standard storage)
+}
+Respond ONLY with the raw JSON object. Do not include markdown code block syntax (like \`\`\`json).`;
+
+    let json;
+    let text;
+    let usedModel = 'gemini-2.5-flash';
+
+    try {
+      // 1. Try calling Gemini 2.5 Flash
+      json = await callGeminiWithRetry(prompt, apiKey, 'gemini-2.5-flash');
+      text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    } catch (firstErr: any) {
+      console.warn(`[Classifier] gemini-2.5-flash failed: ${firstErr.message}. Trying backup model gemini-flash-latest...`);
+      // 2. Backup try with gemini-flash-latest
+      usedModel = 'gemini-flash-latest';
+      json = await callGeminiWithRetry(prompt, apiKey, 'gemini-flash-latest');
+      text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    }
+    
+    if (!text) {
+      throw new Error('Empty response from Gemini API');
+    }
+
+    // Clean up potential markdown formatting if model didn't follow instruction
+    let cleanedText = text.trim();
+    if (cleanedText.startsWith('```')) {
+      cleanedText = cleanedText.replace(/^```(json)?/, '').replace(/```$/, '').trim();
+    }
+
+    const parsedData = JSON.parse(cleanedText);
+    const category = parsedData.category || 'Pantry';
+    const unit = parsedData.unit || 'ชิ้น';
+    const expiryDays = parseInt(parsedData.expiryDays) || 7;
+
+    res.json({
+      success: true,
+      source: 'gemini',
+      data: {
+        category,
+        unit,
+        expiryDays
+      }
+    });
+  } catch (error: any) {
+    console.warn('[Classifier] Gemini API call failed, using fallback:', error.message);
+    const fallback = parseFallback(cleanedName);
+    res.json({
+      success: true,
+      source: 'fallback_error',
+      data: fallback
+    });
+  }
+});
+
 // POST /api/ingredients - Add new ingredient (Quick Add / Form)
 router.post('/', async (req: Request, res: Response) => {
   try {
@@ -100,6 +254,27 @@ router.post('/', async (req: Request, res: Response) => {
       unit || 'pcs',
       expiryDate
     );
+
+    // Auto-learn vocabulary in database if it is a new word (background task)
+    try {
+      const cleanedName = name.trim().toLowerCase();
+      
+      // Calculate expiry days from expiryDate and today's date
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const targetDate = new Date(expiryDate);
+      targetDate.setHours(0, 0, 0, 0);
+      const diffTime = targetDate.getTime() - today.getTime();
+      const expiryDays = Math.max(0, Math.round(diffTime / (1000 * 60 * 60 * 24))) || 7;
+
+      // Save user-finalized entry directly to the vocabulary dictionary database
+      db.saveClassification(cleanedName, category, unit, expiryDays, 'user_add')
+        .catch(err => {
+          console.warn('[Classifier Auto-Learn Save failed]', err.message);
+        });
+    } catch (learnErr: any) {
+      console.warn('[Classifier Auto-Learn Error]', learnErr.message);
+    }
 
     res.status(201).json({ success: true, data: newIng });
   } catch (error: any) {

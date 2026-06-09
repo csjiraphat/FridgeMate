@@ -14,9 +14,13 @@ import {
   TextInput,
   useColorScheme,
   View,
+  ScrollView,
 } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { fetchProductFromOpenFoodFacts } from '@/services/barcodeService';
+import { CATEGORY_MAP } from '@/components/fridge/CategorySelector';
 
-// Scanning presets matching backend mappings
+// Scanning presets matching backend mappings for local quick simulation
 const QR_PRESETS = [
   { code: 'qr-milk-123', label: '🥛 นมสดพาสเจอร์ไรส์', brand: 'เมจิ' },
   { code: 'qr-salmon-456', label: '🐟 แซลมอนนอร์เวย์', brand: 'ตราซีเฟรช' },
@@ -31,24 +35,29 @@ export default function ScanScreen() {
   const colors = Colors[colorScheme];
   const router = useRouter();
 
+  // Camera permissions
+  const [permission, requestPermission] = useCameraPermissions();
+
   // Scanning states
   const [isScanning, setIsScanning] = useState(true);
   const [scannedResult, setScannedResult] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isManualMode, setIsManualMode] = useState(false);
 
   // Scanned item editor states
   const [editName, setEditName] = useState('');
   const [editQty, setEditQty] = useState('1');
   const [editUnit, setEditUnit] = useState('ชิ้น');
   const [editExpiryDate, setEditExpiryDate] = useState('');
-  const [editCategory, setEditCategory] = useState('');
+  const [editCategory, setEditCategory] = useState('Pantry');
 
   // Scanner laser line animation
   const scanLineAnim = useRef(new Animated.Value(0)).current;
+  const isAnalyzingRef = useRef(false);
 
   useEffect(() => {
-    if (isScanning) {
+    if (isScanning && permission?.granted) {
       // Loop laser line animation
       Animated.loop(
         Animated.sequence([
@@ -67,7 +76,7 @@ export default function ScanScreen() {
     } else {
       scanLineAnim.setValue(0);
     }
-  }, [isScanning, scanLineAnim]);
+  }, [isScanning, scanLineAnim, permission]);
 
   // Translate laser line value to height interpolation
   const laserTranslateY = scanLineAnim.interpolate({
@@ -75,28 +84,86 @@ export default function ScanScreen() {
     outputRange: [0, 220], // Moves within the scanning frame
   });
 
-  const handleSimulateScan = async (code: string) => {
+  // Main barcode scanning handler
+  const handleBarcodeScanned = async ({ type, data }: { type: string; data: string }) => {
+    // Avoid double scanning while querying
+    if (isAnalyzingRef.current || !isScanning) return;
+    isAnalyzingRef.current = true;
     setIsLoading(true);
     setErrorMsg(null);
     setIsScanning(false);
+    setIsManualMode(false);
+
+    console.log(`[Scanner] Scanned barcode: ${data} (${type})`);
 
     try {
-      // Query backend to resolve QR package details
-      const result = await qrLookup(code);
-      setScannedResult(result);
+      let productData: any = null;
 
-      // Load details into editor
-      setEditName(result.name);
-      setEditQty(result.quantity.toString());
-      setEditUnit(result.unit);
-      setEditCategory(result.category);
-      setEditExpiryDate(result.expiryDate);
+      // 1. Try local database presets first
+      try {
+        productData = await qrLookup(data);
+        console.log('[Scanner] Local database lookup hit:', productData);
+      } catch (localErr) {
+        console.log('[Scanner] Local database lookup miss, trying Open Food Facts API...');
+      }
+
+      // 2. Try Open Food Facts API if local lookup missed and code is numeric
+      if (!productData && /^\d+$/.test(data)) {
+        try {
+          productData = await fetchProductFromOpenFoodFacts(data);
+          console.log('[Scanner] Open Food Facts API lookup hit:', productData);
+        } catch (offErr: any) {
+          console.warn('[Scanner] Open Food Facts API lookup miss/error:', offErr.message);
+        }
+      }
+
+      // 3. Process results
+      if (productData) {
+        setScannedResult(productData);
+        setEditName(productData.name);
+        setEditQty(productData.quantity.toString());
+        setEditUnit(productData.unit);
+        setEditCategory(productData.category);
+        setEditExpiryDate(productData.expiryDate);
+      } else {
+        // Fallback to manual entry for unknown barcodes
+        setIsManualMode(true);
+        setScannedResult({
+          name: '',
+          category: 'Pantry',
+          quantity: 1,
+          unit: 'ชิ้น',
+          expiryDate: new Date().toISOString().split('T')[0],
+          isUnknown: true,
+          barcode: data,
+        });
+        setEditName('');
+        setEditQty('1');
+        setEditUnit('ชิ้น');
+        setEditCategory('Pantry');
+        
+        // Default expiry date is 7 days from now for unknown manual input
+        const defaultExpiry = new Date();
+        defaultExpiry.setDate(defaultExpiry.getDate() + 7);
+        setEditExpiryDate(defaultExpiry.toISOString().split('T')[0]);
+
+        setErrorMsg(`ไม่พบสินค้า "${data}" ในฐานข้อมูลสากล แต่คุณสามารถป้อนข้อมูลเองเพื่อบันทึกลงตู้เย็นได้`);
+      }
     } catch (err: any) {
-      setErrorMsg(err.message || 'เกิดข้อผิดพลาดในการอ่านข้อมูล QR Code');
+      setErrorMsg(err.message || 'เกิดข้อผิดพลาดในการดึงข้อมูลสินค้า');
       setIsScanning(true);
     } finally {
       setIsLoading(false);
+      // Small debounce to reset analyzing state
+      setTimeout(() => {
+        isAnalyzingRef.current = false;
+      }, 1500);
     }
+  };
+
+  // Trigger barcode scanning simulation for testing in web/emulator
+  const handleSimulateScan = async (code: string) => {
+    await handleBarcodeScanned({ type: 'simulated', data: code });
   };
 
   const handleSaveScannedItem = async () => {
@@ -115,6 +182,7 @@ export default function ScanScreen() {
       // Clear scanned state
       setScannedResult(null);
       setIsScanning(true);
+      setIsManualMode(false);
 
       // Redirect to Inventory list tab
       router.push('/(tabs)');
@@ -129,166 +197,306 @@ export default function ScanScreen() {
     setScannedResult(null);
     setErrorMsg(null);
     setIsScanning(true);
+    setIsManualMode(false);
   };
+
+  // Custom Premium Camera Permission Request Screen
+  if (!permission) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.tint} />
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>กำลังเริ่มใช้งานกล้อง...</Text>
+      </View>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <View style={[styles.centerContainer, { backgroundColor: colors.background, padding: 24 }]}>
+        <View style={[styles.permissionCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.tint + '15' }]}>
+            <Ionicons name="camera-outline" size={40} color={colors.tint} />
+          </View>
+          <Text style={[styles.permissionTitle, { color: colors.text }]}>ต้องการสิทธิ์เข้าถึงกล้องถ่ายภาพ</Text>
+          <Text style={[styles.permissionSubtitle, { color: colors.textMuted }]}>
+            FridgeMate จำเป็นต้องเข้าใช้งานกล้องเพื่อทำการสแกนบาร์โค้ดสากล (EAN/UPC) หรือ QR Code บนบรรจุภัณฑ์สินค้า เพื่อประมวลผลวัตถุดิบและวันหมดอายุได้ทันที
+          </Text>
+          <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint, marginTop: 24, flex: 0, alignSelf: 'stretch' }]} onPress={requestPermission}>
+            <Text style={[styles.btnText, { color: '#FFF' }]}>อนุญาตการเข้าใช้งานกล้อง</Text>
+          </Pressable>
+        </View>
+
+        {/* Fallback mockup trigger even without camera permissions (for simulators/web development) */}
+        <View style={styles.permissionFallbackPresets}>
+          <Text style={[styles.presetHeader, { color: colors.text, textAlign: 'center' }]}>หรือทดสอบด้วยการสแกนจำลอง:</Text>
+          <View style={styles.presetsList}>
+            {QR_PRESETS.map((preset) => (
+              <Pressable
+                key={preset.code}
+                style={[styles.presetBtn, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}
+                onPress={() => handleSimulateScan(preset.code)}
+              >
+                <Text style={[styles.presetBtnLabel, { color: colors.text }]}>{preset.label}</Text>
+                <Text style={[styles.presetBtnBrand, { color: colors.textMuted }]}>{preset.brand}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.container}>
-        {isScanning ? (
-          // 1. Scanner UI View (Organic Modern Camera Viewport Emulation)
-          <View style={styles.scannerContainer}>
-            <Text style={[styles.scanTitle, { color: colors.text }]}>จัดกล้องสแกน QR บนบรรจุภัณฑ์</Text>
-            <Text style={[styles.scanSubtitle, { color: colors.textMuted }]}>
-              ระบบจะดึงชื่อวัตถุดิบและคำนวณวันหมดอายุอัตโนมัติ
-            </Text>
+      <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
+        <View style={styles.container}>
+          {isScanning ? (
+            // 1. Live Camera Scanner View Port
+            <View style={styles.scannerContainer}>
+              <Text style={[styles.scanTitle, { color: colors.text }]}>สแกนบาร์โค้ดสากล หรือ QR Code</Text>
+              <Text style={[styles.scanSubtitle, { color: colors.textMuted }]}>
+                จัดสินค้าให้อยู่ในกรอบ ระบบจะดึงข้อมูลสินค้าและแนะนำวันหมดอายุโดยอัตโนมัติ
+              </Text>
 
-            {/* Simulated Camera Window */}
-            <View style={[styles.viewFinder, { borderColor: colors.text }]}>
-              {/* Circular organic lens vignette overlay */}
-              <View style={[styles.cornerMarker, styles.topLeft, { borderColor: colors.tint }]} />
-              <View style={[styles.cornerMarker, styles.topRight, { borderColor: colors.tint }]} />
-              <View style={[styles.cornerMarker, styles.bottomLeft, { borderColor: colors.tint }]} />
-              <View style={[styles.cornerMarker, styles.bottomRight, { borderColor: colors.tint }]} />
+              {/* ViewFinder Camera Overlay */}
+              <View style={[styles.viewFinder, { borderColor: colors.text }]}>
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  barcodeScannerSettings={{
+                    barcodeTypes: ['qr', 'ean13', 'ean8', 'upc_a', 'upc_e', 'code128'],
+                  }}
+                  onBarcodeScanned={handleBarcodeScanned}
+                />
 
-              {/* Scanning Laser Line */}
-              <Animated.View
-                style={[
-                  styles.laserLine,
-                  {
-                    backgroundColor: colors.notification,
-                    transform: [{ translateY: laserTranslateY }],
-                  },
-                ]}
-              />
+                {/* Corners Overlay */}
+                <View style={[styles.cornerMarker, styles.topLeft, { borderColor: colors.tint }]} />
+                <View style={[styles.cornerMarker, styles.topRight, { borderColor: colors.tint }]} />
+                <View style={[styles.cornerMarker, styles.bottomLeft, { borderColor: colors.tint }]} />
+                <View style={[styles.cornerMarker, styles.bottomRight, { borderColor: colors.tint }]} />
 
-              <View style={styles.simulatedCameraBackground}>
-                <Ionicons name="camera-outline" size={60} color={colors.border} />
-                <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 8 }}>
-                  โหมดกล้องจำลองระดับพรีเมียม
-                </Text>
+                {/* Scanning Laser Line */}
+                <Animated.View
+                  style={[
+                    styles.laserLine,
+                    {
+                      backgroundColor: colors.notification,
+                      transform: [{ translateY: laserTranslateY }],
+                    },
+                  ]}
+                />
+              </View>
+
+              {/* Preset Triggers for Simulating QR codes */}
+              <View style={styles.presetsWrapper}>
+                <Text style={[styles.presetHeader, { color: colors.text }]}>เลือกบรรจุภัณฑ์จำลองเพื่อสแกน (สำหรับทดสอบ):</Text>
+                <View style={styles.presetsList}>
+                  {QR_PRESETS.map((preset) => (
+                    <Pressable
+                      key={preset.code}
+                      style={[styles.presetBtn, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}
+                      onPress={() => handleSimulateScan(preset.code)}
+                    >
+                      <Text style={[styles.presetBtnLabel, { color: colors.text }]}>{preset.label}</Text>
+                      <Text style={[styles.presetBtnBrand, { color: colors.textMuted }]}>{preset.brand}</Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
             </View>
+          ) : (
+            // 2. Scanned Details Editor UI View
+            <View style={styles.resultContainer}>
+              {isLoading ? (
+                <View style={styles.loadingWrapper}>
+                  <ActivityIndicator size="large" color={colors.tint} />
+                  <Text style={{ color: colors.textMuted, marginTop: 12 }}>กำลังค้นหาข้อมูลสินค้าในระบบ...</Text>
+                </View>
+              ) : (
+                // Scanned Success Details Editor Card
+                <View style={[styles.resultCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
+                  
+                  {/* Status header (Success / Unknown Fallback) */}
+                  <View style={styles.successHeader}>
+                    {isManualMode ? (
+                      <View style={[styles.iconCircle, { backgroundColor: colors.notification + '15' }]}>
+                        <Ionicons name="help-circle" size={32} color={colors.notification} />
+                      </View>
+                    ) : (
+                      <View style={[styles.iconCircle, { backgroundColor: colors.status.fresh + '20' }]}>
+                        <Ionicons name="checkmark-circle" size={32} color={colors.status.fresh} />
+                      </View>
+                    )}
+                    <Text style={[styles.successTitle, { color: colors.text }]}>
+                      {isManualMode ? 'ป้อนข้อมูลวัตถุดิบใหม่' : 'สแกนวัตถุดิบสำเร็จ!'}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', marginTop: 4 }}>
+                      {isManualMode 
+                        ? 'ไม่พบบาร์โค้ดนี้ในระบบ แต่สามารถกรอกชื่อและหมวดเพื่อบันทึกได้'
+                        : 'ดึงข้อมูลสำเร็จ กรุณาตรวจสอบข้อมูลก่อนบันทึกลงตู้เย็น'}
+                    </Text>
+                  </View>
 
-            {/* Preset Triggers for Simulating QR codes */}
-            <View style={styles.presetsWrapper}>
-              <Text style={[styles.presetHeader, { color: colors.text }]}>เลือกบรรจุภัณฑ์จำลองเพื่อสแกน:</Text>
-              <View style={styles.presetsList}>
-                {QR_PRESETS.map((preset) => (
-                  <Pressable
-                    key={preset.code}
-                    style={[styles.presetBtn, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}
-                    onPress={() => handleSimulateScan(preset.code)}
-                  >
-                    <Text style={[styles.presetBtnLabel, { color: colors.text }]}>{preset.label}</Text>
-                    <Text style={[styles.presetBtnBrand, { color: colors.textMuted }]}>{preset.brand}</Text>
-                  </Pressable>
-                ))}
-              </View>
+                  {/* Scanned product details editable fields */}
+                  <View style={styles.formContainer}>
+                    <View style={styles.fieldRow}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ชื่อวัตถุดิบ</Text>
+                      <TextInput
+                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                        value={editName}
+                        onChangeText={setEditName}
+                        placeholder={isManualMode ? "กรุณากรอกชื่อสินค้า เช่น นมจืด, หมูสามชั้น" : "ชื่อวัตถุดิบ"}
+                        autoFocus={isManualMode}
+                      />
+                    </View>
+
+                    {/* Category Selection Grid/Chips */}
+                    <View style={styles.fieldRow}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>หมวดหมู่อาหาร</Text>
+                      <View style={styles.categoryGrid}>
+                        {Object.entries(CATEGORY_MAP)
+                          .filter(([key]) => key !== 'All') // Exclude 'All'
+                          .map(([key, value]) => {
+                            const isSelected = editCategory === key;
+                            return (
+                              <Pressable
+                                key={key}
+                                onPress={() => setEditCategory(key)}
+                                style={[
+                                  styles.categoryGridChip,
+                                  {
+                                    backgroundColor: isSelected ? colors.tint : colors.background,
+                                    borderColor: isSelected ? colors.tint : colors.border,
+                                  },
+                                ]}
+                              >
+                                <Ionicons name={value.icon as any} size={14} color={isSelected ? '#FFF' : colors.text} />
+                                <Text style={[styles.categoryGridChipText, { color: isSelected ? '#FFF' : colors.text }]}>
+                                  {value.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                      </View>
+                    </View>
+
+                    <View style={styles.formSplitRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ปริมาณ</Text>
+                        <TextInput
+                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                          keyboardType="numeric"
+                          value={editQty}
+                          onChangeText={setEditQty}
+                        />
+                      </View>
+                      <View style={{ flex: 1.2 }}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>หน่วยนับ</Text>
+                        <TextInput
+                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                          value={editUnit}
+                          onChangeText={setEditUnit}
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.fieldRow}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>วันหมดอายุ (แนะนำ)</Text>
+                      <TextInput
+                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                        placeholder="YYYY-MM-DD"
+                        value={editExpiryDate}
+                        onChangeText={setEditExpiryDate}
+                      />
+                      <Text style={{ fontSize: 10, color: colors.textMuted }}>
+                        * แนะนำวันหมดอายุคำนวณตามหมวดหมู่อาหาร (แก้ไขเพิ่มเติมได้)
+                      </Text>
+                    </View>
+                  </View>
+
+                  {errorMsg && (
+                    <View style={[styles.alertBanner, { backgroundColor: colors.notification + '15' }]}>
+                      <Ionicons name="information-circle-outline" size={16} color={colors.notification} />
+                      <Text style={[styles.alertText, { color: colors.notification }]}>{errorMsg}</Text>
+                    </View>
+                  )}
+
+                  <View style={styles.actionButtons}>
+                    <Pressable
+                      style={[styles.secondaryBtn, { borderColor: colors.border }]}
+                      onPress={handleCancelScan}
+                    >
+                      <Text style={[styles.btnText, { color: colors.text }]}>สแกนใหม่</Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={[styles.primaryBtn, { backgroundColor: colors.tint }]}
+                      onPress={handleSaveScannedItem}
+                      disabled={!editName.trim() || !editExpiryDate}
+                    >
+                      <Ionicons name="basket-outline" size={18} color="#FFF" style={{ marginRight: 6 }} />
+                      <Text style={[styles.btnText, { color: '#FFF' }]}>บันทึกเข้าตู้เย็น</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
             </View>
-          </View>
-        ) : (
-          // 2. Scanned Details Editor UI View (Earthy Pop-up Dialog Style)
-          <View style={styles.resultContainer}>
-            {isLoading ? (
-              <View style={styles.loadingWrapper}>
-                <ActivityIndicator size="large" color={colors.tint} />
-                <Text style={{ color: colors.textMuted, marginTop: 10 }}>กำลังวิเคราะห์ข้อมูล QR Code...</Text>
-              </View>
-            ) : errorMsg ? (
-              <View style={styles.errorWrapper}>
-                <Ionicons name="alert-circle-outline" size={48} color={colors.notification} />
-                <Text style={[styles.errorTitle, { color: colors.text }]}>เกิดข้อผิดพลาด</Text>
-                <Text style={{ color: colors.textMuted, textAlign: 'center', marginBottom: 20 }}>{errorMsg}</Text>
-                <Pressable style={[styles.primaryBtn, { backgroundColor: colors.text }]} onPress={handleCancelScan}>
-                  <Text style={styles.btnText}>ลองใหม่อีกครั้ง</Text>
-                </Pressable>
-              </View>
-            ) : (
-              // Scanned Success Details Editor Card
-              <View style={[styles.resultCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                <View style={styles.successHeader}>
-                  <View style={[styles.iconCircle, { backgroundColor: colors.status.fresh + '20' }]}>
-                    <Ionicons name="checkmark-circle" size={32} color={colors.status.fresh} />
-                  </View>
-                  <Text style={[styles.successTitle, { color: colors.text }]}>สแกนบาร์โค้ดสำเร็จ!</Text>
-                  <Text style={{ color: colors.textMuted, fontSize: 13 }}>ตรวจสอบข้อมูลก่อนนำเข้าตู้เย็น</Text>
-                </View>
-
-                {/* Scanned product details editable fields */}
-                <View style={styles.formContainer}>
-                  <View style={styles.fieldRow}>
-                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ชื่อวัตถุดิบ</Text>
-                    <TextInput
-                      style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
-                      value={editName}
-                      onChangeText={setEditName}
-                    />
-                  </View>
-
-                  <View style={styles.formSplitRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ปริมาณ</Text>
-                      <TextInput
-                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
-                        keyboardType="numeric"
-                        value={editQty}
-                        onChangeText={setEditQty}
-                      />
-                    </View>
-                    <View style={{ flex: 1.2 }}>
-                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>หน่วยนับ</Text>
-                      <TextInput
-                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
-                        value={editUnit}
-                        onChangeText={setEditUnit}
-                      />
-                    </View>
-                  </View>
-
-                  <View style={styles.fieldRow}>
-                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>วันหมดอายุ (อัตโนมัติจาก QR)</Text>
-                    <TextInput
-                      style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
-                      placeholder="YYYY-MM-DD"
-                      value={editExpiryDate}
-                      onChangeText={setEditExpiryDate}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.actionButtons}>
-                  <Pressable
-                    style={[styles.secondaryBtn, { borderColor: colors.border }]}
-                    onPress={handleCancelScan}
-                  >
-                    <Text style={[styles.btnText, { color: colors.text }]}>สแกนใหม่</Text>
-                  </Pressable>
-
-                  <Pressable
-                    style={[styles.primaryBtn, { backgroundColor: colors.tint }]}
-                    onPress={handleSaveScannedItem}
-                  >
-                    <Ionicons name="basket-outline" size={18} color="#FFF" style={{ marginRight: 6 }} />
-                    <Text style={[styles.btnText, { color: '#FFF' }]}>บันทึกเข้าตู้เย็น</Text>
-                  </Pressable>
-                </View>
-              </View>
-            )}
-          </View>
-        )}
-      </View>
+          )}
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  scrollContainer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
   container: {
     flex: 1,
     padding: 20,
     justifyContent: 'center',
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 10,
+    fontSize: 14,
+  },
+  permissionCard: {
+    width: '100%',
+    maxWidth: 400,
+    borderWidth: 1.5,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: '#2F3E46',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.05,
+    shadowRadius: 15,
+    elevation: 3,
+  },
+  permissionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginVertical: 12,
+    textAlign: 'center',
+  },
+  permissionSubtitle: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  permissionFallbackPresets: {
+    marginTop: 40,
+    width: '100%',
+    maxWidth: 400,
   },
   scannerContainer: {
     alignItems: 'center',
@@ -303,6 +511,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: 24,
     textAlign: 'center',
+    paddingHorizontal: 10,
   },
   viewFinder: {
     width: 250,
@@ -313,7 +522,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFF',
+    backgroundColor: '#000',
     shadowColor: '#2F3E46',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.05,
@@ -325,6 +534,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderWidth: 4,
+    zIndex: 20,
   },
   topLeft: {
     top: 10,
@@ -363,10 +573,6 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 4,
     zIndex: 10,
-  },
-  simulatedCameraBackground: {
-    alignItems: 'center',
-    opacity: 0.35,
   },
   presetsWrapper: {
     marginTop: 30,
@@ -412,15 +618,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 40,
   },
-  errorWrapper: {
-    alignItems: 'center',
-    paddingVertical: 20,
-  },
-  errorTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginVertical: 10,
-  },
   resultCard: {
     width: '100%',
     borderWidth: 1.5,
@@ -450,7 +647,7 @@ const styles = StyleSheet.create({
   },
   formContainer: {
     gap: 12,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   fieldRow: {
     gap: 4,
@@ -470,6 +667,38 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
     backgroundColor: '#FFF',
+  },
+  categoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  categoryGridChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1.5,
+  },
+  categoryGridChipText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
+  alertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  alertText: {
+    fontSize: 11,
+    flex: 1,
+    lineHeight: 15,
   },
   actionButtons: {
     flexDirection: 'row',

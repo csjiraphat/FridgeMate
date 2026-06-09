@@ -1,7 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { StyleSheet, View, Text, TextInput, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ColorTheme } from '@/constants/Colors';
+import { parseThaiIngredient } from '../../utils/ingredientParser';
+import { api } from '../../services/api';
+import { useFridge } from '@/store/FridgeStore';
 
 interface QuickAddCardProps {
   onAdd: (data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }) => Promise<void>;
@@ -26,14 +29,47 @@ const INGREDIENTS_SUGGESTIONS = [
   { name: 'แครอท', category: 'Vegetables', unit: 'หัว', expiryDays: 10 },
 ];
 
+const CATEGORY_LABELS: Record<string, { label: string; icon: string; color: string }> = {
+  Dairy: { label: 'นม/เนย', icon: 'egg-outline', color: '#C6A880' },
+  Meat: { label: 'เนื้อสัตว์', icon: 'git-commit-outline', color: '#E07A5F' },
+  Seafood: { label: 'อาหารทะเล', icon: 'boat-outline', color: '#A1C6C9' },
+  Fruits: { label: 'ผลไม้', icon: 'nutrition-outline', color: '#F2CC8F' },
+  Vegetables: { label: 'ผักสด', icon: 'leaf-outline', color: '#81B29A' },
+  Frozen: { label: 'แช่แข็ง', icon: 'snow-outline', color: '#617C7E' },
+  Pantry: { label: 'ของแห้ง', icon: 'archive-outline', color: '#D4A373' },
+};
+
 export const QuickAddCard: React.FC<QuickAddCardProps> = ({
   onAdd,
   colors,
 }) => {
+  const { sharedDictionary } = useFridge();
   const [quickName, setQuickName] = useState('');
   const [quickQty, setQuickQty] = useState('1');
   const [quickUnit, setQuickUnit] = useState('ชิ้น');
   const [expiryDaysPreset, setExpiryDaysPreset] = useState(5);
+  const [category, setCategory] = useState('Pantry');
+
+  // Locks to prevent typing updates from overwriting manual overrides
+  const [isCategoryOverridden, setIsCategoryOverridden] = useState(false);
+  const [isUnitOverridden, setIsUnitOverridden] = useState(false);
+  const [isExpiryOverridden, setIsExpiryOverridden] = useState(false);
+
+  const [showCategorySelector, setShowCategorySelector] = useState(false);
+  
+  // AI classification states
+  const [isClassifying, setIsClassifying] = useState(false);
+  const [classifierSource, setClassifierSource] = useState<'local' | 'gemini' | 'fallback'>('local');
+  
+  const apiCallTimeoutRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      if (apiCallTimeoutRef.current) {
+        clearTimeout(apiCallTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const suggestions = useMemo(() => {
     if (!quickName.trim()) return [];
@@ -44,46 +80,121 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
 
   const handleNameChange = (text: string) => {
     setQuickName(text);
-    const match = INGREDIENTS_SUGGESTIONS.find((s) => text.includes(s.name) || s.name.includes(text));
-    if (match) {
-      setQuickUnit(match.unit);
-      setExpiryDaysPreset(match.expiryDays);
+    
+    // Clear timeouts
+    if (apiCallTimeoutRef.current) {
+      clearTimeout(apiCallTimeoutRef.current);
     }
+
+    if (!text.trim()) {
+      setIsCategoryOverridden(false);
+      setIsUnitOverridden(false);
+      setIsExpiryOverridden(false);
+      setCategory('Pantry');
+      setQuickUnit('ชิ้น');
+      setExpiryDaysPreset(5);
+      setShowCategorySelector(false);
+      setClassifierSource('local');
+      setIsClassifying(false);
+      return;
+    }
+
+    // 1. Run synced local dictionary first
+    const cleanedText = text.trim().toLowerCase();
+    const cachedItem = sharedDictionary[cleanedText];
+    if (cachedItem) {
+      if (!isCategoryOverridden) {
+        setCategory(cachedItem.category);
+      }
+      if (!isUnitOverridden) {
+        setQuickUnit(cachedItem.unit);
+      }
+      if (!isExpiryOverridden) {
+        setExpiryDaysPreset(cachedItem.expiryDays);
+      }
+      setClassifierSource('gemini');
+      setIsClassifying(false);
+      return;
+    }
+
+    // 2. Run local parser immediately for 0-latency prediction
+    const parsed = parseThaiIngredient(text);
+    const suggestionMatch = INGREDIENTS_SUGGESTIONS.find((s) => text.includes(s.name) || s.name.includes(text));
+    
+    if (!isCategoryOverridden) {
+      setCategory(suggestionMatch ? suggestionMatch.category : parsed.category);
+    }
+    if (!isUnitOverridden) {
+      setQuickUnit(suggestionMatch ? suggestionMatch.unit : parsed.unit);
+    }
+    if (!isExpiryOverridden) {
+      setExpiryDaysPreset(suggestionMatch ? suggestionMatch.expiryDays : parsed.expiryDays);
+    }
+    setClassifierSource('local');
+
+    // 2. Debounce and call AI classification API if fields are not fully overridden
+    if (isCategoryOverridden && isUnitOverridden && isExpiryOverridden) {
+      return;
+    }
+
+    apiCallTimeoutRef.current = setTimeout(async () => {
+      setIsClassifying(true);
+      try {
+        const result = await api.classifyIngredient(text);
+        
+        if (!isCategoryOverridden) {
+          setCategory(result.category);
+        }
+        if (!isUnitOverridden) {
+          setQuickUnit(result.unit);
+        }
+        if (!isExpiryOverridden) {
+          setExpiryDaysPreset(result.expiryDays);
+        }
+        
+        setClassifierSource(result.source.startsWith('gemini') ? 'gemini' : 'fallback');
+      } catch (err) {
+        console.warn('[Classifier API Error]', err);
+      } finally {
+        setIsClassifying(false);
+      }
+    }, 600);
   };
 
   const handleSelectSuggestion = (suggestion: typeof INGREDIENTS_SUGGESTIONS[0]) => {
     setQuickName(suggestion.name);
+    setCategory(suggestion.category);
     setQuickUnit(suggestion.unit);
     setExpiryDaysPreset(suggestion.expiryDays);
+    
+    setIsCategoryOverridden(true);
+    setIsUnitOverridden(true);
+    setIsExpiryOverridden(true);
+    setClassifierSource('local');
+  };
+
+  const handleUnitChange = (text: string) => {
+    setQuickUnit(text);
+    setIsUnitOverridden(true);
+  };
+
+  const getExpiryDateText = (days: number) => {
+    if (days <= 0) return 'วันนี้';
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    const months = [
+      'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+      'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+    ];
+    return `${d.getDate()} ${months[d.getMonth()]} ${String(d.getFullYear() + 543).substring(2)}`;
   };
 
   const handleSubmit = async () => {
     if (!quickName.trim()) return;
 
-    let category = 'Pantry';
-    const lowercaseName = quickName.toLowerCase();
-
-    if (lowercaseName.includes('ผัก') || lowercaseName.includes('กระเทียม') || lowercaseName.includes('พริก') || lowercaseName.includes('หอม') || lowercaseName.includes('มะเขือ') || lowercaseName.includes('กวางตุ้ง') || lowercaseName.includes('แครอท')) {
-      category = 'Vegetables';
-    } else if (lowercaseName.includes('หมู') || lowercaseName.includes('ไก่') || lowercaseName.includes('เนื้อ') || lowercaseName.includes('เป็ด')) {
-      category = 'Meat';
-    } else if (lowercaseName.includes('ปลา') || lowercaseName.includes('กุ้ง') || lowercaseName.includes('หอย') || lowercaseName.includes('ปู') || lowercaseName.includes('แซลมอน')) {
-      category = 'Seafood';
-    } else if (lowercaseName.includes('นม') || lowercaseName.includes('ไข่') || lowercaseName.includes('เนย') || lowercaseName.includes('ชีส') || lowercaseName.includes('เต้าหู้')) {
-      category = 'Dairy';
-    } else if (lowercaseName.includes('ส้ม') || lowercaseName.includes('แอปเปิ้ล') || lowercaseName.includes('กล้วย') || lowercaseName.includes('องุ่น') || lowercaseName.includes('ผลไม้')) {
-      category = 'Fruits';
-    } else if (lowercaseName.includes('แช่แข็ง') || lowercaseName.includes('ฟรอเซน') || lowercaseName.includes('เมกะ')) {
-      category = 'Frozen';
-    }
-
-    const matchedSuggestion = INGREDIENTS_SUGGESTIONS.find(s => s.name === quickName);
-    if (matchedSuggestion) {
-      category = matchedSuggestion.category;
-    }
-
     const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + expiryDaysPreset);
+    const days = expiryDaysPreset > 0 ? expiryDaysPreset : 0;
+    expiryDate.setDate(expiryDate.getDate() + days);
     const expiryDateString = expiryDate.toISOString().split('T')[0];
 
     try {
@@ -95,10 +206,18 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
         expiryDate: expiryDateString,
       });
 
+      // Reset
       setQuickName('');
       setQuickQty('1');
       setQuickUnit('ชิ้น');
       setExpiryDaysPreset(5);
+      setCategory('Pantry');
+      setIsCategoryOverridden(false);
+      setIsUnitOverridden(false);
+      setIsExpiryOverridden(false);
+      setShowCategorySelector(false);
+      setClassifierSource('local');
+      setIsClassifying(false);
     } catch (e) {
       console.error(e);
     }
@@ -111,7 +230,7 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
       <View style={styles.quickAddRow}>
         <TextInput
           style={[styles.quickInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
-          placeholder="เช่น ผักบุ้ง, อกไก่"
+          placeholder="เช่น บักหุ่ง, จิ้นส้ม, หมูยอ"
           placeholderTextColor={colors.textMuted}
           value={quickName}
           onChangeText={handleNameChange}
@@ -129,9 +248,95 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
           style={[styles.unitInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
           placeholder="ชิ้น/กิโล"
           value={quickUnit}
-          onChangeText={setQuickUnit}
+          onChangeText={handleUnitChange}
         />
       </View>
+
+      {/* Smart Analysis Preview */}
+      {quickName.trim().length > 0 && (
+        <View style={styles.smartBadgeRow}>
+          <Text style={[styles.smartBadgeLabel, { color: colors.textMuted }]}>
+            วิเคราะห์:
+          </Text>
+          
+          <Pressable
+            style={[
+              styles.smartPill, 
+              { 
+                backgroundColor: CATEGORY_LABELS[category]?.color + '18',
+                borderColor: showCategorySelector ? colors.tint : colors.border
+              }
+            ]}
+            onPress={() => setShowCategorySelector(!showCategorySelector)}
+          >
+            <Ionicons name={CATEGORY_LABELS[category]?.icon as any} size={13} color={CATEGORY_LABELS[category]?.color} />
+            <Text style={[styles.smartPillText, { color: colors.text }]}>
+              {CATEGORY_LABELS[category]?.label}
+            </Text>
+            <Ionicons name={showCategorySelector ? "chevron-up" : "chevron-down"} size={11} color={colors.textMuted} style={{ marginLeft: 2 }} />
+          </Pressable>
+
+          {/* AI / Local Source Badge */}
+          <View style={[styles.sourceBadge, { backgroundColor: isClassifying ? '#F2CC8F10' : classifierSource === 'gemini' ? '#81B29A12' : colors.border + '30' }]}>
+            <Ionicons 
+              name={isClassifying ? 'sync-outline' : classifierSource === 'gemini' ? 'bulb-outline' : 'code-working-outline'} 
+              size={10} 
+              color={isClassifying ? '#C6A880' : classifierSource === 'gemini' ? '#81B29A' : colors.textMuted} 
+              style={isClassifying ? { transform: [{ rotate: '45deg' }] } : undefined}
+            />
+            <Text style={[styles.sourceText, { color: isClassifying ? '#C6A880' : classifierSource === 'gemini' ? '#81B29A' : colors.textMuted }]}>
+              {isClassifying ? 'กำลังวิเคราะห์...' : classifierSource === 'gemini' ? 'วิเคราะห์โดย AI 🧠' : 'วิเคราะห์เบื้องต้น ⚙️'}
+            </Text>
+          </View>
+
+          {isCategoryOverridden && (
+            <Pressable
+              onPress={() => {
+                setIsCategoryOverridden(false);
+                const parsed = parseThaiIngredient(quickName);
+                setCategory(parsed.category);
+              }}
+              style={styles.resetOverrideBtn}
+            >
+              <Ionicons name="refresh-outline" size={12} color={colors.tint} />
+              <Text style={{ fontSize: 10, color: colors.tint }}>คืนค่า</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* Inline Category Override Selector */}
+      {showCategorySelector && (
+        <View style={[styles.inlineCategorySelector, { borderColor: colors.border }]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.inlineCategoryList}>
+            {Object.entries(CATEGORY_LABELS).map(([key, value]) => {
+              const isSelected = category === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => {
+                    setCategory(key);
+                    setIsCategoryOverridden(true);
+                    setShowCategorySelector(false);
+                  }}
+                  style={[
+                    styles.inlineCatChip,
+                    {
+                      backgroundColor: isSelected ? colors.tint : colors.background,
+                      borderColor: isSelected ? colors.tint : colors.border
+                    }
+                  ]}
+                >
+                  <Ionicons name={value.icon as any} size={12} color={isSelected ? '#FFF' : colors.text} />
+                  <Text style={[styles.inlineCatText, { color: isSelected ? '#FFF' : colors.text }]}>
+                    {value.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
 
       {/* Smart Suggestions */}
       {suggestions.length > 0 && (
@@ -151,26 +356,49 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
         </View>
       )}
 
-      {/* Expiry Presets */}
+      {/* Expiry Adjustment */}
       <View style={styles.presetsContainer}>
         <Text style={[styles.presetLabel, { color: colors.textMuted }]}>เก็บได้อีก: </Text>
-        {[3, 5, 7, 14].map((days) => (
+        
+        <View style={[styles.adjusterContainer, { borderColor: colors.border, backgroundColor: colors.background }]}>
           <Pressable
-            key={days}
-            style={[
-              styles.presetChip,
-              {
-                backgroundColor: expiryDaysPreset === days ? colors.tint : 'transparent',
-                borderColor: expiryDaysPreset === days ? colors.tint : colors.border
-              }
-            ]}
-            onPress={() => setExpiryDaysPreset(days)}
+            style={styles.adjustBtn}
+            onPress={() => {
+              const val = Math.max(0, expiryDaysPreset - 1);
+              setExpiryDaysPreset(val);
+              setIsExpiryOverridden(true);
+            }}
           >
-            <Text style={{ fontSize: 12, color: expiryDaysPreset === days ? '#FFF' : colors.text, fontWeight: 'bold' }}>
-              +{days} วัน
-            </Text>
+            <Ionicons name="remove" size={14} color={colors.text} />
           </Pressable>
-        ))}
+          
+          <TextInput
+            style={[styles.adjustInput, { color: colors.text }]}
+            keyboardType="numeric"
+            value={String(expiryDaysPreset)}
+            onChangeText={(val) => {
+              const num = parseInt(val) || 0;
+              setExpiryDaysPreset(Math.max(0, num));
+              setIsExpiryOverridden(true);
+            }}
+          />
+          <Text style={[styles.adjustUnit, { color: colors.text }]}>วัน</Text>
+
+          <Pressable
+            style={styles.adjustBtn}
+            onPress={() => {
+              setExpiryDaysPreset(expiryDaysPreset + 1);
+              setIsExpiryOverridden(true);
+            }}
+          >
+            <Ionicons name="add" size={14} color={colors.text} />
+          </Pressable>
+        </View>
+
+        {/* Expiry Date Sub-label */}
+        <Text style={[styles.expiryDateLabel, { color: colors.textMuted }]} numberOfLines={1}>
+          {getExpiryDateText(expiryDaysPreset)}
+        </Text>
         
         <Pressable
           style={[styles.quickAddBtn, { backgroundColor: quickName.trim() ? colors.text : colors.border }]}
@@ -234,6 +462,72 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
   },
+  smartBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  smartBadgeLabel: {
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
+  smartPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  smartPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sourceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  sourceText: {
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+  resetOverrideBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  inlineCategorySelector: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 6,
+    marginBottom: 10,
+    height: 44,
+    justifyContent: 'center',
+  },
+  inlineCategoryList: {
+    gap: 6,
+  },
+  inlineCatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  inlineCatText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
   suggestionsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -264,11 +558,38 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: 'bold',
   },
-  presetChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+  adjusterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
+    borderRadius: 10,
+    height: 36,
+    paddingHorizontal: 4,
+  },
+  adjustBtn: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+  },
+  adjustInput: {
+    width: 32,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: 'bold',
+    padding: 0,
+  },
+  adjustUnit: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    marginRight: 4,
+  },
+  expiryDateLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    flexShrink: 1,
+    maxWidth: 80,
   },
   quickAddBtn: {
     marginLeft: 'auto',

@@ -5,6 +5,7 @@ import { Link, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -66,7 +67,11 @@ export default function RegisterScreen() {
         <View style={styles.cardWrapper}>
 
           <View style={styles.logoContainer}>
-            <Text style={styles.logoIcon}>🥦</Text>
+            <Image
+              source={require('@/assets/images/logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
             <Text style={[styles.logoText, { color: colors.text }]}>สมัครสมาชิก</Text>
             <Text style={[styles.logoSub, { color: colors.textMuted }]}>
               มาร่วมจัดตู้เย็นของคุณให้เป็นระเบียบและพรีเมียมขึ้น
@@ -179,8 +184,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 20,
   },
-  logoIcon: {
-    fontSize: 52,
+  logoImage: {
+    width: 100,
+    height: 100,
     marginBottom: 8,
   },
   logoText: {

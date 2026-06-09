@@ -10,6 +10,7 @@ export interface User {
   name: string;
   role: string; // 'user' หรือ 'admin'
   is_banned: boolean; // สถานะการแบน
+  requires_password_change: boolean; // บังคับเปลี่ยนรหัสผ่านหรือไม่
   created_at: string;
   updated_at: string;
 }
@@ -142,7 +143,7 @@ export interface IDatabase {
   findUserByEmail(email: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
   updateUser(id: string, email: string, name: string): Promise<User>;
-  resetUserPassword(id: string, passwordHash: string): Promise<boolean>;
+  resetUserPassword(id: string, passwordHash: string, requiresPasswordChange?: boolean): Promise<boolean>;
 
   // Ingredients Methods
   getIngredients(userId: string): Promise<Ingredient[]>;
@@ -167,6 +168,11 @@ export interface IDatabase {
   // Audit Logs Methods
   addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean>;
   getAuditLogs(): Promise<AuditLog[]>;
+
+  // Classification Caching Methods
+  getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null>;
+  saveClassification(name: string, category: string, unit: string, expiryDays: number, source: string): Promise<void>;
+  getAllClassifications(): Promise<{ name: string; category: string; unit: string; expiryDays: number }[]>;
 }
 
 
@@ -180,6 +186,27 @@ class PostgresDatabase implements IDatabase {
     this.initAuditLogTable().catch(err => {
       console.error('[Database] Failed to initialize audit_logs table:', err.message);
     });
+    this.initUserTableUpdates().catch(err => {
+      console.error('[Database] Failed to run user table updates:', err.message);
+    });
+    this.initIngredientDictionaryTable().catch(err => {
+      console.error('[Database] Failed to initialize ingredient_dictionary table:', err.message);
+    });
+  }
+
+  private async initIngredientDictionaryTable() {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS ingredient_dictionary (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        name VARCHAR(255) UNIQUE NOT NULL,
+        category VARCHAR(100) NOT NULL,
+        unit VARCHAR(50) NOT NULL,
+        expiry_days INTEGER NOT NULL,
+        source VARCHAR(50) NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    console.log('[Database] Checked/created ingredient_dictionary table successfully');
   }
 
   private async initAuditLogTable() {
@@ -195,13 +222,23 @@ class PostgresDatabase implements IDatabase {
     console.log('[Database] Checked/created audit_logs table successfully');
   }
 
+  private async initUserTableUpdates() {
+    try {
+      await this.pool.query(`
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS requires_password_change BOOLEAN NOT NULL DEFAULT FALSE;
+      `);
+      console.log('[Database] Checked/updated users table for requires_password_change successfully');
+    } catch (err: any) {
+      console.error('[Database] Failed to initialize user table updates:', err.message);
+    }
+  }
 
   // User Auth
   // User Auth
   async createUser(email: string, passwordHash: string, name: string): Promise<User> {
     const res = await this.pool.query(
-      `INSERT INTO users (email, password_hash, name, role, is_banned) 
-       VALUES ($1, $2, $3, 'user', FALSE) 
+      `INSERT INTO users (email, password_hash, name, role, is_banned, requires_password_change) 
+       VALUES ($1, $2, $3, 'user', FALSE, FALSE) 
        RETURNING *`,
       [email.toLowerCase().trim(), passwordHash, name]
     );
@@ -229,10 +266,10 @@ class PostgresDatabase implements IDatabase {
     return res.rows[0];
   }
 
-  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const res = await this.pool.query(
-      'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-      [passwordHash, id]
+      'UPDATE users SET password_hash = $1, requires_password_change = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+      [passwordHash, requiresPasswordChange, id]
     );
     return (res.rowCount ?? 0) > 0;
   }
@@ -274,34 +311,50 @@ class PostgresDatabase implements IDatabase {
 
   // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
-    // Check if user is admin
-    const userRes = await this.pool.query('SELECT role FROM users WHERE id = $1', [userId]);
-    const isAdmin = userRes.rows.length > 0 && userRes.rows[0].role === 'admin';
+    let recipes: Recipe[] = [];
 
-    let queryText = '';
-    let queryParams: any[] = [];
+    // Check if userId is a valid UUID
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId);
 
-    if (isAdmin) {
-      // Admin sees everything
-      queryText = `
-        SELECT r.*, 
-        EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
-        FROM recipes r 
-        ORDER BY r.created_at DESC`;
-      queryParams = [userId];
+    if (userId === 'guest' || !isUuid) {
+      // Guest sees only active global recipes, no favorites
+      const recipesRes = await this.pool.query(
+        `SELECT *, FALSE as is_favorite 
+         FROM recipes 
+         WHERE is_global = TRUE AND is_active = TRUE 
+         ORDER BY created_at DESC`
+      );
+      recipes = recipesRes.rows;
     } else {
-      // Normal users only see active global recipes OR their own custom recipes
-      queryText = `
-        SELECT r.*, 
-        EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
-        FROM recipes r 
-        WHERE (r.is_global = TRUE AND r.is_active = TRUE) OR r.created_by = $1
-        ORDER BY r.created_at DESC`;
-      queryParams = [userId];
-    }
+      // Check if user is admin
+      const userRes = await this.pool.query('SELECT role FROM users WHERE id = $1', [userId]);
+      const isAdmin = userRes.rows.length > 0 && userRes.rows[0].role === 'admin';
 
-    const recipesRes = await this.pool.query(queryText, queryParams);
-    const recipes: Recipe[] = recipesRes.rows;
+      let queryText = '';
+      let queryParams: any[] = [];
+
+      if (isAdmin) {
+        // Admin sees everything
+        queryText = `
+          SELECT r.*, 
+          EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
+          FROM recipes r 
+          ORDER BY r.created_at DESC`;
+        queryParams = [userId];
+      } else {
+        // Normal users only see active global recipes OR their own custom recipes
+        queryText = `
+          SELECT r.*, 
+          EXISTS(SELECT 1 FROM user_favorite_recipes ufr WHERE ufr.recipe_id = r.id AND ufr.user_id = $1) as is_favorite
+          FROM recipes r 
+          WHERE (r.is_global = TRUE AND r.is_active = TRUE) OR r.created_by = $1
+          ORDER BY r.created_at DESC`;
+        queryParams = [userId];
+      }
+
+      const recipesRes = await this.pool.query(queryText, queryParams);
+      recipes = recipesRes.rows;
+    }
 
     for (const r of recipes) {
       const ingRes = await this.pool.query('SELECT name, amount FROM recipe_ingredients WHERE recipe_id = $1', [r.id]);
@@ -426,6 +479,48 @@ class PostgresDatabase implements IDatabase {
     const res = await this.pool.query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100");
     return res.rows;
   }
+
+  async getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null> {
+    const cleaned = name.trim().toLowerCase();
+    
+    // 1. Exact match lookup
+    const res = await this.pool.query(
+      'SELECT category, unit, expiry_days as "expiryDays" FROM ingredient_dictionary WHERE name = $1',
+      [cleaned]
+    );
+    if (res.rows.length > 0) {
+      return res.rows[0];
+    }
+
+    // 2. Prefix fuzzy match (minimum 2 characters to prevent single-character spam)
+    if (cleaned.length >= 2) {
+      const fuzzyRes = await this.pool.query(
+        'SELECT category, unit, expiry_days as "expiryDays" FROM ingredient_dictionary WHERE name LIKE $1 ORDER BY LENGTH(name) ASC LIMIT 1',
+        [`${cleaned}%`]
+      );
+      if (fuzzyRes.rows.length > 0) {
+        return fuzzyRes.rows[0];
+      }
+    }
+    return null;
+  }
+
+  async saveClassification(name: string, category: string, unit: string, expiryDays: number, source: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ingredient_dictionary (name, category, unit, expiry_days, source)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (name) DO UPDATE 
+       SET category = EXCLUDED.category, unit = EXCLUDED.unit, expiry_days = EXCLUDED.expiry_days, source = EXCLUDED.source`,
+      [name.trim().toLowerCase(), category, unit, expiryDays, source]
+    );
+  }
+
+  async getAllClassifications(): Promise<{ name: string; category: string; unit: string; expiryDays: number }[]> {
+    const res = await this.pool.query(
+      'SELECT name, category, unit, expiry_days as "expiryDays" FROM ingredient_dictionary'
+    );
+    return res.rows;
+  }
 }
 
 
@@ -436,6 +531,7 @@ class MockDatabase implements IDatabase {
   private recipes: Recipe[] = [];
   private favorites: Set<string> = new Set();
   private auditLogs: AuditLog[] = [];
+  private mockClassifications: Record<string, any> = {};
   private dbPath: string;
 
   constructor() {
@@ -451,7 +547,12 @@ class MockDatabase implements IDatabase {
         const fileContent = fs.readFileSync(this.dbPath, 'utf8');
         const data = JSON.parse(fileContent);
 
-        if (data.users) this.users = data.users;
+        if (data.users) {
+          this.users = data.users.map((u: any) => ({
+            ...u,
+            requires_password_change: u.requires_password_change ?? false
+          }));
+        }
         if (data.ingredients) this.ingredients = data.ingredients;
         if (data.recipes) {
           const customRecipes = data.recipes.filter((r: Recipe) => !r.is_global);
@@ -459,6 +560,7 @@ class MockDatabase implements IDatabase {
         }
         if (data.favorites) this.favorites = new Set(data.favorites);
         if (data.auditLogs) this.auditLogs = data.auditLogs;
+        if (data.classifications) this.mockClassifications = data.classifications;
 
       } else {
         // Initial setup
@@ -469,6 +571,7 @@ class MockDatabase implements IDatabase {
           name: 'Chef Default',
           role: 'user',
           is_banned: false,
+          requires_password_change: false,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -482,6 +585,7 @@ class MockDatabase implements IDatabase {
           name: 'ผู้ดูแลระบบ (Admin)',
           role: 'admin',
           is_banned: false,
+          requires_password_change: false,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -495,6 +599,7 @@ class MockDatabase implements IDatabase {
           name: 'คนโดนแบน บ่นกระปอดกระแปด',
           role: 'user',
           is_banned: true,
+          requires_password_change: false,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -567,7 +672,8 @@ class MockDatabase implements IDatabase {
         ingredients: this.ingredients,
         recipes: this.recipes,
         favorites: Array.from(this.favorites),
-        auditLogs: this.auditLogs
+        auditLogs: this.auditLogs,
+        classifications: this.mockClassifications
       };
       fs.writeFileSync(this.dbPath, JSON.stringify(dataToSave, null, 2), 'utf8');
     } catch (err) {
@@ -585,6 +691,7 @@ class MockDatabase implements IDatabase {
       name,
       role: 'user',
       is_banned: false,
+      requires_password_change: false,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -617,10 +724,11 @@ class MockDatabase implements IDatabase {
     return updated;
   }
 
-  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const idx = this.users.findIndex(u => u.id === id);
     if (idx === -1) return false;
     this.users[idx].password_hash = passwordHash;
+    this.users[idx].requires_password_change = requiresPasswordChange;
     this.users[idx].updated_at = new Date().toISOString();
     this.saveData();
     return true;
@@ -818,6 +926,48 @@ class MockDatabase implements IDatabase {
   async getAuditLogs(): Promise<AuditLog[]> {
     return this.auditLogs;
   }
+
+  async getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null> {
+    const normalized = name.trim().toLowerCase();
+    
+    // 1. Exact match lookup
+    const val = this.mockClassifications[normalized];
+    if (val) {
+      return { category: val.category, unit: val.unit, expiryDays: val.expiryDays };
+    }
+
+    // 2. Prefix match lookup (minimum 2 characters)
+    if (normalized.length >= 2) {
+      let bestMatch: string | null = null;
+      for (const key of Object.keys(this.mockClassifications)) {
+        if (key.startsWith(normalized)) {
+          if (!bestMatch || key.length < bestMatch.length) {
+            bestMatch = key;
+          }
+        }
+      }
+      if (bestMatch) {
+        const matchVal = this.mockClassifications[bestMatch];
+        return { category: matchVal.category, unit: matchVal.unit, expiryDays: matchVal.expiryDays };
+      }
+    }
+    return null;
+  }
+
+  async saveClassification(name: string, category: string, unit: string, expiryDays: number, source: string): Promise<void> {
+    const normalized = name.trim().toLowerCase();
+    this.mockClassifications[normalized] = { category, unit, expiryDays, source };
+    this.saveData();
+  }
+
+  async getAllClassifications(): Promise<{ name: string; category: string; unit: string; expiryDays: number }[]> {
+    return Object.entries(this.mockClassifications).map(([name, val]: [string, any]) => ({
+      name,
+      category: val.category,
+      unit: val.unit,
+      expiryDays: val.expiryDays
+    }));
+  }
 }
 
 
@@ -884,9 +1034,9 @@ class DualDatabase implements IDatabase {
     return db.updateUser(id, email, name);
   }
 
-  async resetUserPassword(id: string, passwordHash: string): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const db = this.getActiveDbByItemId(id);
-    return db.resetUserPassword(id, passwordHash);
+    return db.resetUserPassword(id, passwordHash, requiresPasswordChange);
   }
 
   // Ingredients
@@ -912,8 +1062,7 @@ class DualDatabase implements IDatabase {
 
   // Recipes
   async getRecipes(userId: string): Promise<Recipe[]> {
-    const db = this.getActiveDb(userId);
-    return db.getRecipes(userId);
+    return (this.pgDb || this.mockDb).getRecipes(userId);
   }
 
   async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
@@ -970,6 +1119,18 @@ class DualDatabase implements IDatabase {
 
   async getAuditLogs(): Promise<AuditLog[]> {
     return (this.pgDb || this.mockDb).getAuditLogs();
+  }
+
+  async getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null> {
+    return (this.pgDb || this.mockDb).getClassification(name);
+  }
+
+  async saveClassification(name: string, category: string, unit: string, expiryDays: number, source: string): Promise<void> {
+    await (this.pgDb || this.mockDb).saveClassification(name, category, unit, expiryDays, source);
+  }
+
+  async getAllClassifications(): Promise<{ name: string; category: string; unit: string; expiryDays: number }[]> {
+    return (this.pgDb || this.mockDb).getAllClassifications();
   }
 }
 

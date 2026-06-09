@@ -1,4 +1,61 @@
 {
+  "users": [
+    {
+      "id": "usr-seed-l10rtyd",
+      "email": "somchai@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมชาย ชอบผัดกะเพรา",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z",
+      "requires_password_change": false
+    },
+    {
+      "id": "usr-seed-xgwoaps",
+      "email": "somsri@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมศรี สายสุขภาพ",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z",
+      "requires_password_change": false
+    },
+    {
+      "id": "usr-seed-rs0npaq",
+      "email": "john@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "จอห์น อเมริกันสไตล์",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z",
+      "requires_password_change": false
+    },
+    {
+      "id": "usr-seed-04399uh",
+      "email": "lisa@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "ลิซ่า เบเกอรี่เลิฟเวอร์",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z",
+      "requires_password_change": false
+    },
+    {
+      "id": "usr-seed-alxik39",
+      "email": "somkiat@fridgemate.com",
+      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
+      "name": "สมเกียรติ เด็กหอสายด่วน",
+      "role": "user",
+      "is_banned": false,
+      "created_at": "2026-06-06T08:33:07.684Z",
+      "updated_at": "2026-06-06T08:33:07.684Z",
+      "requires_password_change": false
+    }
+  ],
   "ingredients": [
     {
       "id": "ing-1",
@@ -274,6 +331,50 @@
       "expiry_date": "2026-10-04",
       "added_at": "2026-06-06T08:33:07.684Z",
       "updated_at": "2026-06-06T08:33:07.684Z"
+    },
+    {
+      "id": "ing-54jupii",
+      "user_id": "guest",
+      "name": "ผักหวาน",
+      "category": "Vegetables",
+      "quantity": 1,
+      "unit": "กำ",
+      "expiry_date": "2026-06-11",
+      "added_at": "2026-06-06T15:59:07.575Z",
+      "updated_at": "2026-06-06T15:59:07.575Z"
+    },
+    {
+      "id": "ing-m1225gx",
+      "user_id": "guest",
+      "name": "ไก่",
+      "category": "Meat",
+      "quantity": 1,
+      "unit": "กรัม",
+      "expiry_date": "2026-06-11",
+      "added_at": "2026-06-06T16:00:29.878Z",
+      "updated_at": "2026-06-06T16:00:29.878Z"
+    },
+    {
+      "id": "ing-hoqke5h",
+      "user_id": "guest",
+      "name": "บะแคว้ง",
+      "category": "Vegetables",
+      "quantity": 1,
+      "unit": "ชิ้น",
+      "expiry_date": "2026-06-14",
+      "added_at": "2026-06-07T12:30:04.436Z",
+      "updated_at": "2026-06-07T12:30:04.436Z"
+    },
+    {
+      "id": "ing-y2ffcpa",
+      "user_id": "guest",
+      "name": "บะฟัก",
+      "category": "Vegetables",
+      "quantity": 1,
+      "unit": "หัว",
+      "expiry_date": "2026-06-23",
+      "added_at": "2026-06-09T05:16:43.950Z",
+      "updated_at": "2026-06-09T05:16:43.950Z"
     }
   ],
   "recipes": [
@@ -289,6 +390,7 @@
         "เทผักบุ้งและเครื่องปรุงทั้งหมดลงในกระทะพร้อมกัน ผัดเร็วๆ ประมาณ 15-30 วินาทีแล้วตักขึ้นทันที"
       ],
       "is_global": true,
+      "is_active": true,
       "ingredients": [
         {
           "name": "ผักบุ้ง",
@@ -324,6 +426,7 @@
         "ใส่เต้าหู้หลอดที่หั่นเป็นชิ้น โรยผักชี ต้นหอม และกระเทียมเจียว ปรุงรสตามชอบแล้วปิดไฟ"
       ],
       "is_global": true,
+      "is_active": true,
       "ingredients": [
         {
           "name": "หมูสับ",
@@ -358,6 +461,7 @@
         "เทไข่เจียวลงทอดจนฟูเหลืองอร่ามทั้งสองด้าน ตักใส่จานซับน้ำมัน"
       ],
       "is_global": true,
+      "is_active": true,
       "ingredients": [
         {
           "name": "ไข่ไก่",
@@ -389,6 +493,7 @@
         "ราดซอสซีอิ๊วที่ผสมไว้ลงไปในกระทะ รอให้ซอสเดือดเคลือบตัวปลาแล้วตักเสิร์ฟ"
       ],
       "is_global": true,
+      "is_active": true,
       "ingredients": [
         {
           "name": "แซลมอน",
@@ -410,56 +515,6 @@
     }
   ],
   "favorites": [],
-  "users": [
-    {
-      "id": "usr-seed-l10rtyd",
-      "email": "somchai@fridgemate.com",
-      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
-      "name": "สมชาย ชอบผัดกะเพรา",
-      "role": "user",
-      "is_banned": false,
-      "created_at": "2026-06-06T08:33:07.684Z",
-      "updated_at": "2026-06-06T08:33:07.684Z"
-    },
-    {
-      "id": "usr-seed-xgwoaps",
-      "email": "somsri@fridgemate.com",
-      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
-      "name": "สมศรี สายสุขภาพ",
-      "role": "user",
-      "is_banned": false,
-      "created_at": "2026-06-06T08:33:07.684Z",
-      "updated_at": "2026-06-06T08:33:07.684Z"
-    },
-    {
-      "id": "usr-seed-rs0npaq",
-      "email": "john@fridgemate.com",
-      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
-      "name": "จอห์น อเมริกันสไตล์",
-      "role": "user",
-      "is_banned": false,
-      "created_at": "2026-06-06T08:33:07.684Z",
-      "updated_at": "2026-06-06T08:33:07.684Z"
-    },
-    {
-      "id": "usr-seed-04399uh",
-      "email": "lisa@fridgemate.com",
-      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
-      "name": "ลิซ่า เบเกอรี่เลิฟเวอร์",
-      "role": "user",
-      "is_banned": false,
-      "created_at": "2026-06-06T08:33:07.684Z",
-      "updated_at": "2026-06-06T08:33:07.684Z"
-    },
-    {
-      "id": "usr-seed-alxik39",
-      "email": "somkiat@fridgemate.com",
-      "password_hash": "$2b$10$Mt26frkXg50/UNmgOa07tOSaHA7yeSQix/MLFtRQFy4eXWC.u/sTm",
-      "name": "สมเกียรติ เด็กหอสายด่วน",
-      "role": "user",
-      "is_banned": false,
-      "created_at": "2026-06-06T08:33:07.684Z",
-      "updated_at": "2026-06-06T08:33:07.684Z"
-    }
-  ]
+  "auditLogs": [],
+  "classifications": {}
 }

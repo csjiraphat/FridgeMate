@@ -25,6 +25,7 @@ export interface User {
   name: string;
   role: string; // 'user' หรือ 'admin'
   is_banned: boolean;
+  requires_password_change?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -115,6 +116,16 @@ export const api = {
     return json;
   },
 
+  async changePassword(data: { userId: string; currentPassword?: string; newPassword?: string }): Promise<void> {
+    const res = await fetch(`${BASE_URL}/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+  },
+
   // Ingredients Endpoints
   async getIngredients(userId: string): Promise<Ingredient[]> {
     const res = await fetch(`${BASE_URL}/ingredients?userId=${userId}`);
@@ -159,6 +170,35 @@ export const api = {
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
+  },
+
+  async classifyIngredient(name: string): Promise<{ category: string; unit: string; expiryDays: number; source: string }> {
+    const res = await fetch(`${BASE_URL}/ingredients/classify?name=${encodeURIComponent(name)}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return {
+      ...json.data,
+      source: json.source
+    };
+  },
+
+  async getSharedDictionary(): Promise<Record<string, { category: string; unit: string; expiryDays: number }>> {
+    const res = await fetch(`${BASE_URL}/ingredients/classify/all`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    const dict: Record<string, { category: string; unit: string; expiryDays: number }> = {};
+    if (Array.isArray(json.data)) {
+      json.data.forEach((item: any) => {
+        if (item.name) {
+          dict[item.name.toLowerCase()] = {
+            category: item.category,
+            unit: item.unit,
+            expiryDays: item.expiryDays
+          };
+        }
+      });
+    }
+    return dict;
   },
 
   // Recipes Endpoints
