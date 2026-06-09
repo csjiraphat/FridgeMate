@@ -88,11 +88,12 @@ function AppContent() {
         <Stack.Screen name="item/[id]" options={{ title: 'รายละเอียดวัตถุดิบ' }} />
         <Stack.Screen name="item/add" options={{ presentation: 'modal', title: 'เพิ่มวัตถุดิบด้วยตัวเอง' }} />
         <Stack.Screen name="profile" options={{ title: 'โปรไฟล์ของฉัน' }} />
+        <Stack.Screen name="expiry-center" options={{ headerShown: false }} />
         
         {/* Auth screens */}
-        <Stack.Screen name="auth/login" options={{ title: 'เข้าสู่ระบบ', headerLeft: () => null }} />
-        <Stack.Screen name="auth/register" options={{ title: 'สมัครสมาชิกใหม่' }} />
-        <Stack.Screen name="auth/forgot" options={{ title: 'กู้คืนรหัสผ่านชั่วคราว' }} />
+        <Stack.Screen name="auth/login" options={{ headerShown: false }} />
+        <Stack.Screen name="auth/register" options={{ headerShown: false }} />
+        <Stack.Screen name="auth/forgot" options={{ headerShown: false }} />
         
         {/* Fallback screen */}
         <Stack.Screen name="+not-found" options={{ title: 'ไม่พบหน้านี้' }} />

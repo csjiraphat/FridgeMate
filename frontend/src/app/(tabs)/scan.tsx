@@ -17,6 +17,8 @@ import {
   ScrollView,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
+import { api } from '@/services/api';
 import { fetchProductFromOpenFoodFacts } from '@/services/barcodeService';
 import { CATEGORY_MAP } from '@/components/fridge/CategorySelector';
 
@@ -50,6 +52,8 @@ export default function ScanScreen() {
   const [editQty, setEditQty] = useState('1');
   const [editUnit, setEditUnit] = useState('ชิ้น');
   const [editExpiryDate, setEditExpiryDate] = useState('');
+  const [manualBarcodeInput, setManualBarcodeInput] = useState('');
+  const [isBarcodeSearching, setIsBarcodeSearching] = useState(false);
   const [editCategory, setEditCategory] = useState('Pantry');
 
   // Scanner laser line animation
@@ -87,12 +91,14 @@ export default function ScanScreen() {
   // Main barcode scanning handler
   const handleBarcodeScanned = async ({ type, data }: { type: string; data: string }) => {
     // Avoid double scanning while querying
-    if (isAnalyzingRef.current || !isScanning) return;
+    if (isAnalyzingRef.current || (!isScanning && type !== 'manual_barcode')) return;
     isAnalyzingRef.current = true;
     setIsLoading(true);
     setErrorMsg(null);
     setIsScanning(false);
-    setIsManualMode(false);
+    if (type !== 'manual_barcode') {
+      setIsManualMode(false);
+    }
 
     console.log(`[Scanner] Scanned barcode: ${data} (${type})`);
 
@@ -117,7 +123,17 @@ export default function ScanScreen() {
         }
       }
 
-      // 3. Process results
+      // 3. Try Gemini Barcode Lookup API if both local and OpenFoodFacts missed and code is numeric
+      if (!productData && /^\d+$/.test(data)) {
+        try {
+          productData = await api.lookupBarcodeWithGemini(data);
+          console.log('[Scanner] Gemini API barcode lookup hit:', productData);
+        } catch (geminiErr: any) {
+          console.warn('[Scanner] Gemini API barcode lookup miss/error:', geminiErr.message);
+        }
+      }
+
+      // 4. Process results
       if (productData) {
         setScannedResult(productData);
         setEditName(productData.name);
@@ -125,6 +141,8 @@ export default function ScanScreen() {
         setEditUnit(productData.unit);
         setEditCategory(productData.category);
         setEditExpiryDate(productData.expiryDate);
+        setIsManualMode(false);
+        setManualBarcodeInput(''); // Clear search input on success
       } else {
         // Fallback to manual entry for unknown barcodes
         setIsManualMode(true);
@@ -141,6 +159,7 @@ export default function ScanScreen() {
         setEditQty('1');
         setEditUnit('ชิ้น');
         setEditCategory('Pantry');
+        setManualBarcodeInput(data.replace(/\D/g, '')); // Pre-fill search input with scanned barcode (digits only) so user can edit it
         
         // Default expiry date is 7 days from now for unknown manual input
         const defaultExpiry = new Date();
@@ -164,6 +183,74 @@ export default function ScanScreen() {
   // Trigger barcode scanning simulation for testing in web/emulator
   const handleSimulateScan = async (code: string) => {
     await handleBarcodeScanned({ type: 'simulated', data: code });
+  };
+
+  const handleChooseImage = async () => {
+    try {
+      // 1. Request/Check media library permission
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        setErrorMsg('กรุณาอนุญาตสิทธิ์เข้าถึงคลังภาพเพื่อเลือกรูปภาพสแกน QR Code');
+        setIsScanning(false);
+        setIsManualMode(false);
+        setScannedResult({
+          name: '',
+          category: 'Pantry',
+          quantity: 1,
+          unit: 'ชิ้น',
+          expiryDate: new Date().toISOString().split('T')[0],
+          isError: true,
+        });
+        return;
+      }
+
+      // 2. Launch image library
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets?.[0]?.uri) {
+        return;
+      }
+
+      const selectedUri = result.assets[0].uri;
+      
+      // 3. Trigger loader and scan image
+      setIsLoading(true);
+      setErrorMsg(null);
+      setIsScanning(false);
+      setIsManualMode(false);
+
+      const decodedCode = await api.scanImageForQR(selectedUri);
+      
+      // 4. Pass decoded code to normal barcode scan logic
+      await handleBarcodeScanned({ type: 'gallery_qr', data: decodedCode });
+    } catch (err: any) {
+      console.warn('[Gallery Scanner] Error:', err.message);
+      // Instead of dead-end error card, route to manual barcode entry
+      // EAN-13 numbers are always printed under the bars — user can type them directly
+      setIsScanning(false);
+      setIsManualMode(true);
+      setScannedResult({
+        name: '',
+        category: 'Pantry',
+        quantity: 1,
+        unit: 'ชิ้น',
+        expiryDate: new Date().toISOString().split('T')[0],
+      });
+      const defaultExpiry = new Date();
+      defaultExpiry.setDate(defaultExpiry.getDate() + 7);
+      setEditExpiryDate(defaultExpiry.toISOString().split('T')[0]);
+      setEditName('');
+      setEditQty('1');
+      setEditUnit('ชิ้น');
+      setEditCategory('Pantry');
+      setErrorMsg('สแกนไม่ติด — ตัวเลขบาร์โค้ดมักพิมพ์อยู่ใต้แถบเสมอ คัดลอกมาพิมพ์ในช่องค้นหาได้เลย หรือเพิ่มสินค้าเองข้างล่าง');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSaveScannedItem = async () => {
@@ -223,6 +310,24 @@ export default function ScanScreen() {
           </Text>
           <Pressable style={[styles.primaryBtn, { backgroundColor: colors.tint, marginTop: 24, flex: 0, alignSelf: 'stretch' }]} onPress={requestPermission}>
             <Text style={[styles.btnText, { color: '#FFF' }]}>อนุญาตการเข้าใช้งานกล้อง</Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.secondaryBtn,
+              {
+                borderColor: colors.tint,
+                marginTop: 10,
+                alignSelf: 'stretch',
+                flexDirection: 'row',
+                gap: 8,
+                flex: 0,
+              },
+            ]}
+            onPress={handleChooseImage}
+          >
+            <Ionicons name="images-outline" size={18} color={colors.tint} />
+            <Text style={[styles.btnText, { color: colors.tint }]}>เลือกสแกนจากคลังภาพแทน</Text>
           </Pressable>
         </View>
 
@@ -289,6 +394,21 @@ export default function ScanScreen() {
                 />
               </View>
 
+              {/* Gallery Scan Button */}
+              <Pressable
+                style={[
+                  styles.galleryBtn,
+                  {
+                    backgroundColor: colors.cardBackground,
+                    borderColor: colors.tint,
+                  },
+                ]}
+                onPress={handleChooseImage}
+              >
+                <Ionicons name="images-outline" size={18} color={colors.tint} />
+                <Text style={[styles.galleryBtnText, { color: colors.tint }]}>เลือกสแกน QR Code จากคลังภาพ</Text>
+              </Pressable>
+
               {/* Preset Triggers for Simulating QR codes */}
               <View style={styles.presetsWrapper}>
                 <Text style={[styles.presetHeader, { color: colors.text }]}>เลือกบรรจุภัณฑ์จำลองเพื่อสแกน (สำหรับทดสอบ):</Text>
@@ -312,7 +432,32 @@ export default function ScanScreen() {
               {isLoading ? (
                 <View style={styles.loadingWrapper}>
                   <ActivityIndicator size="large" color={colors.tint} />
-                  <Text style={{ color: colors.textMuted, marginTop: 12 }}>กำลังค้นหาข้อมูลสินค้าในระบบ...</Text>
+                </View>
+              ) : scannedResult?.isError ? (
+                // Scanned Error View Card (Gallery Scanner Failed)
+                <View style={[styles.resultCard, { backgroundColor: colors.cardBackground, borderColor: colors.border, alignItems: 'center' }]}>
+                  <View style={[styles.iconCircle, { backgroundColor: colors.notification + '15' }]}>
+                    <Ionicons name="alert-circle-outline" size={32} color={colors.notification} />
+                  </View>
+                  <Text style={[styles.successTitle, { color: colors.text, marginBottom: 8 }]}>สแกนรูปภาพไม่สำเร็จ</Text>
+                  <Text style={{ color: colors.textMuted, textAlign: 'center', marginBottom: 24, fontSize: 13, lineHeight: 18, paddingHorizontal: 10 }}>
+                    {errorMsg}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+                    <Pressable
+                      style={[styles.secondaryBtn, { borderColor: colors.border }]}
+                      onPress={handleCancelScan}
+                    >
+                      <Text style={[styles.btnText, { color: colors.text }]}>สลับไปที่กล้อง</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[styles.primaryBtn, { backgroundColor: colors.tint, flex: 1.2 }]}
+                      onPress={handleChooseImage}
+                    >
+                      <Ionicons name="images-outline" size={16} color="#FFF" style={{ marginRight: 6 }} />
+                      <Text style={[styles.btnText, { color: '#FFF' }]}>เลือกรูปภาพใหม่</Text>
+                    </Pressable>
+                  </View>
                 </View>
               ) : (
                 // Scanned Success Details Editor Card
@@ -334,17 +479,59 @@ export default function ScanScreen() {
                     </Text>
                     <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', marginTop: 4 }}>
                       {isManualMode 
-                        ? 'ไม่พบบาร์โค้ดนี้ในระบบ แต่สามารถกรอกชื่อและหมวดเพื่อบันทึกได้'
+                        ? 'กรอกตัวเลขบาร์โค้ด หรือพิมพ์ชื่อสินค้าด้วยตนเองก็ได้'
                         : 'ดึงข้อมูลสำเร็จ กรุณาตรวจสอบข้อมูลก่อนบันทึกลงตู้เย็น'}
                     </Text>
                   </View>
 
+                  {/* Manual Barcode Lookup — user types the number printed under the bars */}
+                  {isManualMode && (
+                    <View style={[{ backgroundColor: colors.background, borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border }]}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted, marginBottom: 6 }]}>🔢 พิมพ์ตัวเลขบาร์โค้ดใต้แถบ (ฟรี ไม่ใช้ AI)</Text>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TextInput
+                          style={[styles.fieldInput, { flex: 1, color: colors.text, borderColor: colors.border, backgroundColor: colors.background, letterSpacing: 1.5 }]}
+                          value={manualBarcodeInput}
+                          onChangeText={(text) => setManualBarcodeInput(text.replace(/\D/g, ''))}
+                          placeholder="พิมพ์เลขบาร์โค้ด 8-13 หลัก"
+                          keyboardType="numeric"
+                          maxLength={16}
+                        />
+                        <Pressable
+                          style={[styles.primaryBtn, { 
+                            backgroundColor: manualBarcodeInput.replace(/\s/g, '').length >= 8 ? colors.tint : colors.border,
+                            paddingHorizontal: 14,
+                            flex: 0,
+                          }]}
+                          disabled={isBarcodeSearching || manualBarcodeInput.replace(/\s/g, '').length < 8}
+                          onPress={async () => {
+                            const code = manualBarcodeInput.replace(/\s/g, '');
+                            if (code.length < 8) return;
+                            setIsBarcodeSearching(true);
+                            try {
+                              await handleBarcodeScanned({ type: 'manual_barcode', data: code });
+                            } catch (e) {
+                              // handleBarcodeScanned manages its own error state
+                            } finally {
+                              setIsBarcodeSearching(false);
+                            }
+                          }}
+                        >
+                          {isBarcodeSearching
+                            ? <ActivityIndicator size="small" color="#FFF" />
+                            : <Text style={[styles.btnText, { color: '#FFF' }]}>ค้นหา</Text>
+                          }
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+
                   {/* Scanned product details editable fields */}
                   <View style={styles.formContainer}>
-                    <View style={styles.fieldRow}>
+                     <View style={styles.fieldRow}>
                       <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ชื่อวัตถุดิบ</Text>
                       <TextInput
-                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                         value={editName}
                         onChangeText={setEditName}
                         placeholder={isManualMode ? "กรุณากรอกชื่อสินค้า เช่น นมจืด, หมูสามชั้น" : "ชื่อวัตถุดิบ"}
@@ -386,7 +573,7 @@ export default function ScanScreen() {
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ปริมาณ</Text>
                         <TextInput
-                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                           keyboardType="numeric"
                           value={editQty}
                           onChangeText={setEditQty}
@@ -395,7 +582,7 @@ export default function ScanScreen() {
                       <View style={{ flex: 1.2 }}>
                         <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>หน่วยนับ</Text>
                         <TextInput
-                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                          style={[styles.fieldInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                           value={editUnit}
                           onChangeText={setEditUnit}
                         />
@@ -405,7 +592,7 @@ export default function ScanScreen() {
                     <View style={styles.fieldRow}>
                       <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>วันหมดอายุ (แนะนำ)</Text>
                       <TextInput
-                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border }]}
+                        style={[styles.fieldInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                         placeholder="YYYY-MM-DD"
                         value={editExpiryDate}
                         onChangeText={setEditExpiryDate}
@@ -722,6 +909,24 @@ const styles = StyleSheet.create({
   },
   btnText: {
     fontSize: 14,
+    fontWeight: 'bold',
+  },
+  galleryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    width: '100%',
+    alignSelf: 'center',
+  },
+  galleryBtnText: {
+    fontSize: 13,
     fontWeight: 'bold',
   },
 });

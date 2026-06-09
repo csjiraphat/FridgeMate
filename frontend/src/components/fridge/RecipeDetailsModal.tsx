@@ -3,6 +3,7 @@ import { StyleSheet, View, Text, Modal, Pressable, ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { Recipe } from '@/services/api';
 import { ColorTheme } from '@/constants/Colors';
+import { Image } from 'expo-image';
 
 interface RecipeDetailsModalProps {
   recipe: Recipe | null;
@@ -26,6 +27,15 @@ export const RecipeDetailsModal: React.FC<RecipeDetailsModalProps> = ({
     >
       <View style={styles.modalOverlay}>
         <View style={[styles.detailModalContainer, { backgroundColor: colors.background }]}>
+          {recipe.image_url ? (
+            <View style={styles.coverImageContainer}>
+              <Image source={{ uri: recipe.image_url }} style={styles.coverImage} contentFit="cover" />
+              <Pressable style={styles.modalCloseOverlayBtn} onPress={onClose}>
+                <Ionicons name="close" size={22} color="#FFF" />
+              </Pressable>
+            </View>
+          ) : null}
+
           {/* Header card */}
           <View style={[styles.detailModalHeader, { borderBottomColor: colors.border }]}>
             <Text style={[styles.detailModalTitle, { color: colors.text }]}>{recipe.title}</Text>
@@ -38,9 +48,11 @@ export const RecipeDetailsModal: React.FC<RecipeDetailsModalProps> = ({
               </Text>
             </View>
             
-            <Pressable style={styles.modalCloseBtn} onPress={onClose}>
-              <Ionicons name="close" size={22} color={colors.text} />
-            </Pressable>
+            {!recipe.image_url && (
+              <Pressable style={styles.modalCloseBtn} onPress={onClose}>
+                <Ionicons name="close" size={22} color={colors.text} />
+              </Pressable>
+            )}
           </View>
 
           <ScrollView style={styles.scrollContainer}>
@@ -205,5 +217,28 @@ const styles = StyleSheet.create({
     fontSize: 13,
     flex: 1,
     lineHeight: 18,
+  },
+  coverImageContainer: {
+    width: '100%',
+    height: 220,
+    position: 'relative',
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    overflow: 'hidden',
+  },
+  coverImage: {
+    width: '100%',
+    height: '100%',
+  },
+  modalCloseOverlayBtn: {
+    position: 'absolute',
+    top: 20,
+    right: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

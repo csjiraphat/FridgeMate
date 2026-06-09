@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -16,6 +16,7 @@ import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { AuditLog } from '@/services/api';
 
 // Modular Components
 import { SearchBar } from '@/components/common/SearchBar';
@@ -23,6 +24,7 @@ import { ExpiryAlertBanner } from '@/components/fridge/ExpiryAlertBanner';
 import { QuickAddCard } from '@/components/fridge/QuickAddCard';
 import { CategorySelector } from '@/components/fridge/CategorySelector';
 import { IngredientCard } from '@/components/fridge/IngredientCard';
+import { CustomAlertModal } from '@/components/common/CustomAlertModal';
 
 import { RefreshControl } from 'react-native';
 
@@ -54,7 +56,7 @@ export default function InventoryScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   // Admin Navigation Sub-tab
-  const [adminTab, setAdminTab] = useState<'overview' | 'users' | 'recipes'>('overview');
+  const [adminTab, setAdminTab] = useState<'overview' | 'users' | 'logs'>('overview');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // Admin Members search/filter/sort state
@@ -62,10 +64,51 @@ export default function InventoryScreen() {
   const [userFilter, setUserFilter] = useState<'all' | 'active' | 'banned'>('all');
   const [userSort, setUserSort] = useState<'latest' | 'name-asc' | 'name-desc'>('latest');
 
-  // Admin Recipes search/filter/sort state
-  const [recipeSearch, setRecipeSearch] = useState('');
-  const [recipeFilter, setRecipeFilter] = useState<'all' | 'active' | 'disabled' | 'global' | 'personal'>('all');
-  const [recipeSort, setRecipeSort] = useState<'latest' | 'title-asc' | 'title-desc'>('latest');
+  // Admin Audit Logs search/filter/sort state
+  const [logSearch, setLogSearch] = useState('');
+  const [logRiskFilter, setLogRiskFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all');
+  const [logDateFilter, setLogDateFilter] = useState<'all' | 'today' | '3days' | '7days' | '30days'>('all');
+  const [logHighRiskOnly, setLogHighRiskOnly] = useState(false);
+  const [logSort, setLogSort] = useState<'latest' | 'oldest'>('latest');
+  const [logUserEmailFilter, setLogUserEmailFilter] = useState<string | null>(null);
+
+  // Custom Alert Modal State
+  const [alertConfig, setAlertConfig] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    iconColor?: string;
+    confirmText?: string;
+    cancelText?: string;
+    confirmColor?: string;
+    onConfirm?: () => void;
+  }>({
+    visible: false,
+    title: '',
+    message: '',
+    icon: 'information-circle-outline',
+  });
+
+  const showAlert = useCallback((config: {
+    title: string;
+    message: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    iconColor?: string;
+    confirmText?: string;
+    cancelText?: string;
+    confirmColor?: string;
+    onConfirm?: () => void;
+  }) => {
+    setAlertConfig({
+      visible: true,
+      ...config,
+    });
+  }, []);
+
+  const closeAlert = useCallback(() => {
+    setAlertConfig((prev) => ({ ...prev, visible: false }));
+  }, []);
 
   // Memoized filtered and sorted admin users
   const processedAdminUsers = useMemo(() => {
@@ -104,46 +147,148 @@ export default function InventoryScreen() {
     return result;
   }, [adminUsers, userSearch, userFilter, userSort]);
 
-  // Memoized filtered and sorted admin recipes
-  const processedAdminRecipes = useMemo(() => {
-    let result = [...recipes];
+  // Helper to extract email associated with a log
+  const extractLogEmail = useCallback((log: AuditLog): string => {
+    if (log.action === 'SUSPICIOUS_AI_USAGE') {
+      const match = log.details.match(/\(([^)]+)\)/);
+      if (match && match[1]) return match[1];
+    }
+    if (log.admin_email && log.admin_email !== 'system@fridgemate.com' && log.admin_email !== 'SYSTEM') {
+      return log.admin_email;
+    }
+    const emailRegex = /([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9._-]+)/;
+    const match = log.details.match(emailRegex);
+    return match ? match[1] : '';
+  }, []);
 
-    // Search filter
-    if (recipeSearch.trim()) {
-      const q = recipeSearch.toLowerCase().trim();
-      result = result.filter(r => 
-        r.title.toLowerCase().includes(q) || 
-        (r.ingredients && r.ingredients.some(ing => ing.name.toLowerCase().includes(q)))
-      );
+  // Helper to compute risk level for a log entry
+  const getLogRiskLevel = useCallback((action: string): 'HIGH' | 'MEDIUM' | 'LOW' => {
+    const act = action.toUpperCase();
+    if (act.includes('SUSPICIOUS') || act.includes('BAN') || act.includes('DELETE_USER') || act.includes('LOCKOUT') || act.includes('SPAM')) {
+      return 'HIGH';
+    }
+    if (act.includes('DELETE_RECIPE') || act.includes('TOGGLE_RECIPE') || act.includes('TEMP_PASSWORD')) {
+      return 'MEDIUM';
+    }
+    return 'LOW';
+  }, []);
+
+  // Identify high-risk individuals (who have triggered HIGH risk actions)
+  const highRiskEmails = useMemo(() => {
+    const set = new Set<string>();
+    adminAuditLogs.forEach(log => {
+      if (getLogRiskLevel(log.action) === 'HIGH') {
+        const email = extractLogEmail(log);
+        if (email) set.add(email.toLowerCase().trim());
+      }
+    });
+    return set;
+  }, [adminAuditLogs, getLogRiskLevel, extractLogEmail]);
+
+  // Processed and filtered audit logs
+  const processedAuditLogs = useMemo(() => {
+    let result = [...adminAuditLogs];
+
+    // 1. Risk Level Filter
+    if (logRiskFilter !== 'all') {
+      result = result.filter(log => getLogRiskLevel(log.action).toLowerCase() === logRiskFilter);
     }
 
-    // Status/Type filter
-    if (recipeFilter === 'active') {
-      result = result.filter(r => r.is_active);
-    } else if (recipeFilter === 'disabled') {
-      result = result.filter(r => !r.is_active);
-    } else if (recipeFilter === 'global') {
-      result = result.filter(r => r.is_global);
-    } else if (recipeFilter === 'personal') {
-      result = result.filter(r => !r.is_global);
-    }
-
-    // Sorting
-    if (recipeSort === 'title-asc') {
-      result.sort((a, b) => a.title.localeCompare(b.title, 'th'));
-    } else if (recipeSort === 'title-desc') {
-      result.sort((a, b) => b.title.localeCompare(a.title, 'th'));
-    } else {
-      // Default: Latest created
-      result.sort((a, b) => {
-        const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        return dateB - dateA;
+    // 2. High-Risk Individuals Filter
+    if (logHighRiskOnly) {
+      result = result.filter(log => {
+        const email = extractLogEmail(log);
+        return email ? highRiskEmails.has(email.toLowerCase().trim()) : false;
       });
     }
 
+    // 3. Date Range Filter
+    if (logDateFilter !== 'all') {
+      const now = Date.now();
+      result = result.filter(log => {
+        const logTime = new Date(log.created_at).getTime();
+        const diffMs = now - logTime;
+        if (logDateFilter === 'today') {
+          return diffMs <= 24 * 60 * 60 * 1000;
+        } else if (logDateFilter === '3days') {
+          return diffMs <= 3 * 24 * 60 * 60 * 1000;
+        } else if (logDateFilter === '7days') {
+          return diffMs <= 7 * 24 * 60 * 60 * 1000;
+        } else if (logDateFilter === '30days') {
+          return diffMs <= 30 * 24 * 60 * 60 * 1000;
+        }
+        return true;
+      });
+    }
+
+    // 3.5. Specific User Email Filter
+    if (logUserEmailFilter) {
+      result = result.filter(log => {
+        const email = extractLogEmail(log);
+        return email ? email.toLowerCase().trim() === logUserEmailFilter.toLowerCase().trim() : false;
+      });
+    }
+
+    // 4. Text Search Filter
+    if (logSearch.trim()) {
+      const q = logSearch.toLowerCase().trim();
+      result = result.filter(log => 
+        log.details.toLowerCase().includes(q) ||
+        log.action.toLowerCase().includes(q) ||
+        log.admin_email.toLowerCase().includes(q)
+      );
+    }
+
+    // 5. Sorting
+    result.sort((a, b) => {
+      const timeA = new Date(a.created_at).getTime();
+      const timeB = new Date(b.created_at).getTime();
+      return logSort === 'latest' ? timeB - timeA : timeA - timeB;
+    });
+
     return result;
-  }, [recipes, recipeSearch, recipeFilter, recipeSort]);
+  }, [adminAuditLogs, logRiskFilter, logHighRiskOnly, logDateFilter, logUserEmailFilter, logSearch, logSort, getLogRiskLevel, extractLogEmail, highRiskEmails]);
+
+  // Audit logs stats overview
+  const logStats = useMemo(() => {
+    let total = adminAuditLogs.length;
+    let high = 0;
+    let medium = 0;
+    let low = 0;
+    adminAuditLogs.forEach(log => {
+      const level = getLogRiskLevel(log.action);
+      if (level === 'HIGH') high++;
+      else if (level === 'MEDIUM') medium++;
+      else low++;
+    });
+    return { total, high, medium, low };
+  }, [adminAuditLogs, getLogRiskLevel]);
+
+  // Aggregate high-risk user statistics
+  const highRiskUsersStats = useMemo(() => {
+    const map = new Map<string, { email: string; count: number; name: string }>();
+    adminAuditLogs.forEach(log => {
+      if (getLogRiskLevel(log.action) === 'HIGH') {
+        const email = extractLogEmail(log);
+        if (email) {
+          const key = email.toLowerCase().trim();
+          
+          // Attempt to extract display name or use prefix
+          const nameRegex = /ผู้ใช้งาน ([^(]+)/;
+          const nameMatch = log.details.match(nameRegex);
+          const userName = nameMatch ? nameMatch[1].trim() : email.split('@')[0];
+          
+          const existing = map.get(key);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            map.set(key, { email, count: 1, name: userName });
+          }
+        }
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [adminAuditLogs, getLogRiskLevel, extractLogEmail]);
 
   // Filtered ingredients
   const filteredIngredients = useMemo(() => {
@@ -198,6 +343,18 @@ export default function InventoryScreen() {
         return { name: 'eye-off' as const, color: '#888888', bg: '#E0E0E050' };
       case 'DELETE_RECIPE':
         return { name: 'close-circle' as const, color: '#E07A5F', bg: '#E07A5F15' };
+      case 'SUSPICIOUS_AI_USAGE':
+        return { name: 'warning' as const, color: '#E07A5F', bg: '#E07A5F15' };
+      case 'USER_LOGIN':
+        return { name: 'log-in' as const, color: '#81B29A', bg: '#81B29A15' };
+      case 'LOGIN_FAILED':
+        return { name: 'key' as const, color: '#D4A373', bg: '#D4A37320' };
+      case 'TEMP_PASSWORD_LOGIN':
+        return { name: 'key-outline' as const, color: '#D4A373', bg: '#D4A37320' };
+      case 'LOGIN_LOCKOUT':
+        return { name: 'lock-closed' as const, color: '#E07A5F', bg: '#E07A5F15' };
+      case 'LOGIN_SPAM_LIMIT':
+        return { name: 'warning' as const, color: '#E07A5F', bg: '#E07A5F15' };
       default:
         return { name: 'shield' as const, color: '#3D5A80', bg: '#3D5A8015' };
     }
@@ -221,53 +378,71 @@ export default function InventoryScreen() {
   // Admin Action Handlers with confirmations
   const handleBanUser = (targetUserId: string, targetUserName: string, currentBanStatus: boolean) => {
     const actionText = currentBanStatus ? 'ปลดแบน' : 'ระงับการใช้งาน (แบน)';
-    Alert.alert(
-      'ยืนยันการดำเนินการ',
-      `คุณต้องการที่จะ ${actionText} ผู้ใช้ "${targetUserName}" หรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ยืนยัน',
-          style: currentBanStatus ? 'default' : 'destructive',
-          onPress: async () => {
-            setActionLoading(targetUserId);
-            try {
-              await banUser(targetUserId, !currentBanStatus);
-              Alert.alert('สำเร็จ', `${actionText} ผู้ใช้งานเรียบร้อยแล้ว`);
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
+    showAlert({
+      title: 'ยืนยันการดำเนินการ',
+      message: `คุณต้องการที่จะ ${actionText} ผู้ใช้ "${targetUserName}" หรือไม่?`,
+      icon: 'ban',
+      iconColor: currentBanStatus ? colors.status.fresh : colors.notification,
+      confirmText: 'ยืนยัน',
+      cancelText: 'ยกเลิก',
+      confirmColor: currentBanStatus ? colors.status.fresh : colors.notification,
+      onConfirm: async () => {
+        closeAlert();
+        setActionLoading(targetUserId);
+        try {
+          await banUser(targetUserId, !currentBanStatus);
+          showAlert({
+            title: 'สำเร็จ',
+            message: `${actionText} ผู้ใช้งานเรียบร้อยแล้ว`,
+            icon: 'checkmark-circle-outline',
+            iconColor: colors.status.fresh,
+          });
+        } catch (err: any) {
+          showAlert({
+            title: 'เกิดข้อผิดพลาด',
+            message: err.message || 'ไม่สามารถทำรายการได้',
+            icon: 'close-circle-outline',
+            iconColor: colors.notification,
+          });
+        } finally {
+          setActionLoading(null);
         }
-      ]
-    );
+      }
+    });
   };
 
   const handleDeleteUser = (targetUserId: string, targetUserName: string) => {
-    Alert.alert(
-      'ยืนยันการลบผู้ใช้',
-      `คำเตือน: การลบผู้ใช้ "${targetUserName}" จะล้างข้อมูลตู้เย็นและสูตรอาหารของเขาทั้งหมดออกจากฐานข้อมูลอย่างถาวรและไม่สามารถกู้คืนได้ คุณต้องการลบหรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ลบข้อมูลถาวร',
-          style: 'destructive',
-          onPress: async () => {
-            setActionLoading(targetUserId);
-            try {
-              await deleteUser(targetUserId);
-              Alert.alert('สำเร็จ', 'ลบผู้ใช้รายนี้ออกจากระบบสำเร็จแล้ว');
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
+    showAlert({
+      title: 'ยืนยันการลบผู้ใช้',
+      message: `คำเตือน: การลบผู้ใช้ "${targetUserName}" จะล้างข้อมูลตู้เย็นและสูตรอาหารของเขาทั้งหมดออกจากฐานข้อมูลอย่างถาวรและไม่สามารถกู้คืนได้ คุณต้องการลบหรือไม่?`,
+      icon: 'trash',
+      iconColor: '#4A5759',
+      confirmText: 'ลบข้อมูลถาวร',
+      cancelText: 'ยกเลิก',
+      confirmColor: '#4A5759',
+      onConfirm: async () => {
+        closeAlert();
+        setActionLoading(targetUserId);
+        try {
+          await deleteUser(targetUserId);
+          showAlert({
+            title: 'สำเร็จ',
+            message: 'ลบผู้ใช้รายนี้ออกจากระบบสำเร็จแล้ว',
+            icon: 'checkmark-circle-outline',
+            iconColor: colors.status.fresh,
+          });
+        } catch (err: any) {
+          showAlert({
+            title: 'เกิดข้อผิดพลาด',
+            message: err.message || 'ไม่สามารถทำรายการได้',
+            icon: 'close-circle-outline',
+            iconColor: colors.notification,
+          });
+        } finally {
+          setActionLoading(null);
         }
-      ]
-    );
+      }
+    });
   };
 
   const handleToggleRecipe = async (recipeId: string, title: string, currentActiveStatus: boolean) => {
@@ -275,88 +450,103 @@ export default function InventoryScreen() {
     try {
       await toggleRecipeActive(recipeId, !currentActiveStatus);
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถปรับเปลี่ยนสถานะได้');
+      showAlert({
+        title: 'เกิดข้อผิดพลาด',
+        message: err.message || 'ไม่สามารถปรับเปลี่ยนสถานะได้',
+        icon: 'close-circle-outline',
+        iconColor: colors.notification,
+      });
     } finally {
       setActionLoading(null);
     }
   };
 
   const handleDeleteRecipe = (recipeId: string, title: string) => {
-    Alert.alert(
-      'ยืนยันการลบสูตรอาหาร',
-      `คุณต้องการที่จะลบสูตรอาหารสากล "${title}" ออกจากฐานข้อมูลส่วนกลางทั้งหมดหรือไม่?`,
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ลบสูตรอาหาร',
-          style: 'destructive',
-          onPress: async () => {
-            setActionLoading(recipeId);
-            try {
-              await deleteRecipe(recipeId);
-              Alert.alert('สำเร็จ', 'ลบสูตรอาหารเรียบร้อยแล้ว');
-            } catch (err: any) {
-              Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถทำรายการได้');
-            } finally {
-              setActionLoading(null);
-            }
-          }
+    showAlert({
+      title: 'ยืนยันการลบสูตรอาหาร',
+      message: `คุณต้องการที่จะลบสูตรอาหารสากล "${title}" ออกจากฐานข้อมูลส่วนกลางทั้งหมดหรือไม่?`,
+      icon: 'close-circle',
+      iconColor: colors.notification,
+      confirmText: 'ลบสูตรอาหาร',
+      cancelText: 'ยกเลิก',
+      confirmColor: colors.notification,
+      onConfirm: async () => {
+        closeAlert();
+        setActionLoading(recipeId);
+        try {
+          await deleteRecipe(recipeId);
+          showAlert({
+            title: 'สำเร็จ',
+            message: 'ลบสูตรอาหารเรียบร้อยแล้ว',
+            icon: 'checkmark-circle-outline',
+            iconColor: colors.status.fresh,
+          });
+        } catch (err: any) {
+          showAlert({
+            title: 'เกิดข้อผิดพลาด',
+            message: err.message || 'ไม่สามารถทำรายการได้',
+            icon: 'close-circle-outline',
+            iconColor: colors.notification,
+          });
+        } finally {
+          setActionLoading(null);
         }
-      ]
-    );
+      }
+    });
   };
 
   // --- RENDER ADMIN DASHBOARD ---
   if (isAdmin) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
+        {/* Custom Admin Header */}
+        <View style={styles.header}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.dateText, { color: colors.textMuted }]}>
+              {getThaiDateString()} • สิทธิ์ผู้ดูแลระบบ 🛡️
+            </Text>
+            <Text style={[styles.logoText, { color: colors.text }]}>แผงควบคุมหลัก</Text>
+          </View>
+          <Pressable
+            onPress={() => router.push('/profile')}
+            style={[styles.profileAvatar, { borderColor: colors.tint, backgroundColor: colors.tint + '10' }]}
+          >
+            <Text style={{ fontSize: 20 }}>👨‍💻</Text>
+          </Pressable>
+        </View>
+
+        {/* Sub-Tabs Navigation */}
+        <View style={[styles.tabContainer, { borderColor: colors.border, marginHorizontal: 20, marginBottom: 16 }]}>
+          <Pressable
+            style={[styles.tabBtn, adminTab === 'overview' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
+            onPress={() => setAdminTab('overview')}
+          >
+            <Ionicons name="bar-chart" size={16} color={adminTab === 'overview' ? '#FFF' : colors.text} />
+            <Text style={[styles.tabBtnText, { color: adminTab === 'overview' ? '#FFF' : colors.text }]}>ภาพรวม</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.tabBtn, adminTab === 'users' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
+            onPress={() => setAdminTab('users')}
+          >
+            <Ionicons name="people" size={16} color={adminTab === 'users' ? '#FFF' : colors.text} />
+            <Text style={[styles.tabBtnText, { color: adminTab === 'users' ? '#FFF' : colors.text }]}>สมาชิก</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.tabBtn, adminTab === 'logs' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
+            onPress={() => setAdminTab('logs')}
+          >
+            <Ionicons name="document-text" size={16} color={adminTab === 'logs' ? '#FFF' : colors.text} />
+            <Text style={[styles.tabBtnText, { color: adminTab === 'logs' ? '#FFF' : colors.text }]}>ประวัติระบบ</Text>
+          </Pressable>
+        </View>
+
         <ScrollView 
-          contentContainerStyle={{ paddingTop: Platform.OS === 'ios' ? 60 : 40, paddingBottom: 40 }}
+          contentContainerStyle={{ paddingBottom: 40 }}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.tint]} />
           }
           keyboardShouldPersistTaps="handled"
         >
-          {/* Custom Admin Header */}
-          <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.dateText, { color: colors.textMuted }]}>
-                {getThaiDateString()} • สิทธิ์ผู้ดูแลระบบ 🛡️
-              </Text>
-              <Text style={[styles.logoText, { color: colors.text }]}>แผงควบคุมหลัก</Text>
-            </View>
-            <Pressable
-              onPress={() => router.push('/profile')}
-              style={[styles.profileAvatar, { borderColor: colors.tint, backgroundColor: colors.tint + '10' }]}
-            >
-              <Text style={{ fontSize: 20 }}>👨‍💻</Text>
-            </Pressable>
-          </View>
-
-          {/* Sub-Tabs Navigation */}
-          <View style={[styles.tabContainer, { borderColor: colors.border, marginHorizontal: 20, marginBottom: 20 }]}>
-            <Pressable
-              style={[styles.tabBtn, adminTab === 'overview' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-              onPress={() => setAdminTab('overview')}
-            >
-              <Ionicons name="bar-chart" size={16} color={adminTab === 'overview' ? '#FFF' : colors.text} />
-              <Text style={[styles.tabBtnText, { color: adminTab === 'overview' ? '#FFF' : colors.text }]}>ภาพรวม</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.tabBtn, adminTab === 'users' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-              onPress={() => setAdminTab('users')}
-            >
-              <Ionicons name="people" size={16} color={adminTab === 'users' ? '#FFF' : colors.text} />
-              <Text style={[styles.tabBtnText, { color: adminTab === 'users' ? '#FFF' : colors.text }]}>สมาชิก</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.tabBtn, adminTab === 'recipes' && [styles.tabActiveBtn, { backgroundColor: colors.tint }]]}
-              onPress={() => setAdminTab('recipes')}
-            >
-              <Ionicons name="restaurant" size={16} color={adminTab === 'recipes' ? '#FFF' : colors.text} />
-              <Text style={[styles.tabBtnText, { color: adminTab === 'recipes' ? '#FFF' : colors.text }]}>สูตรอาหาร</Text>
-            </Pressable>
-          </View>
 
           {/* --- TAB CONTENT 1: OVERVIEW & STATS & AUDIT LOGS --- */}
           {adminTab === 'overview' && (
@@ -572,31 +762,83 @@ export default function InventoryScreen() {
             </View>
           )}
 
-          {/* --- TAB CONTENT 3: RECIPES MANAGEMENT --- */}
-          {adminTab === 'recipes' && (
+          {/* --- TAB CONTENT 3: SYSTEM AUDIT LOGS --- */}
+          {adminTab === 'logs' && (
             <View style={{ gap: 12 }}>
-              {/* Search & Filters */}
+              {/* Audit Logs Quick Dashboard Summary */}
+              <View style={[styles.logStatsRow, { paddingHorizontal: 20, marginTop: 4 }]}>
+                <View style={[styles.logStatPill, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
+                  <Text style={[styles.logStatLabel, { color: colors.textMuted }]}>บันทึกทั้งหมด</Text>
+                  <Text style={[styles.logStatValue, { color: colors.text }]}>{logStats.total}</Text>
+                </View>
+                <View style={[styles.logStatPill, { backgroundColor: colors.cardBackground, borderColor: colors.notification + '30' }]}>
+                  <Text style={[styles.logStatLabel, { color: colors.notification }]}>เสี่ยงสูง 🚨</Text>
+                  <Text style={[styles.logStatValue, { color: colors.notification }]}>{logStats.high}</Text>
+                </View>
+                <View style={[styles.logStatPill, { backgroundColor: colors.cardBackground, borderColor: '#D4A37350' }]}>
+                  <Text style={[styles.logStatLabel, { color: '#D4A373' }]}>ปานกลาง ⚠️</Text>
+                  <Text style={[styles.logStatValue, { color: '#D4A373' }]}>{logStats.medium}</Text>
+                </View>
+              </View>
+
+              {/* Search & Risk Filter */}
               <View style={[styles.adminSearchContainer]}>
                 <TextInput
                   style={[styles.adminSearchInput, { color: colors.text, borderColor: colors.border }]}
-                  placeholder="🔍 ค้นหาด้วยชื่อสูตรหรือวัตถุดิบ..."
+                  placeholder="🔍 ค้นหาบันทึกด้วยคำสำคัญ อีเมล หรือกิจกรรม..."
                   placeholderTextColor={colors.textMuted}
-                  value={recipeSearch}
-                  onChangeText={setRecipeSearch}
+                  value={logSearch}
+                  onChangeText={setLogSearch}
                 />
                 
-                <View style={styles.filterSortRow}>
+                {/* Risk Level Filters */}
+                <View style={[styles.filterSortRow, { marginTop: 8 }]}>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, width: 85 }}>ความรุนแรง:</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
-                    {(['all', 'active', 'disabled', 'global', 'personal'] as const).map((filterOpt) => {
-                      const label = filterOpt === 'all' ? 'ทั้งหมด' : 
-                                    filterOpt === 'active' ? 'เปิดอยู่' : 
-                                    filterOpt === 'disabled' ? 'ปิดอยู่' : 
-                                    filterOpt === 'global' ? 'ส่วนกลาง' : 'ส่วนตัว';
-                      const isActive = recipeFilter === filterOpt;
+                    {(['all', 'high', 'medium', 'low'] as const).map((riskOpt) => {
+                      const label = riskOpt === 'all' ? 'ทั้งหมด' : 
+                                    riskOpt === 'high' ? 'เสี่ยงสูง 🚨' : 
+                                    riskOpt === 'medium' ? 'ปานกลาง ⚠️' : 'เสี่ยงต่ำ 🔍';
+                      const isActive = logRiskFilter === riskOpt;
+                      
+                      let activeColor = colors.tint;
+                      if (riskOpt === 'high') activeColor = colors.notification;
+                      else if (riskOpt === 'medium') activeColor = '#D4A373';
+                      else if (riskOpt === 'low') activeColor = '#81B29A';
+
                       return (
                         <Pressable
-                          key={filterOpt}
-                          onPress={() => setRecipeFilter(filterOpt)}
+                          key={riskOpt}
+                          onPress={() => setLogRiskFilter(riskOpt)}
+                          style={[
+                            styles.chip,
+                            { borderColor: colors.border },
+                            isActive && [styles.chipActive, { backgroundColor: activeColor }]
+                          ]}
+                        >
+                          <Text style={[styles.chipText, { color: isActive ? '#FFF' : colors.text }]}>
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {/* Date Filters */}
+                <View style={[styles.filterSortRow, { marginTop: 8 }]}>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, width: 85 }}>ช่วงเวลา:</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+                    {(['all', 'today', '3days', '7days', '30days'] as const).map((dateOpt) => {
+                      const label = dateOpt === 'all' ? 'ทั้งหมด' : 
+                                    dateOpt === 'today' ? 'วันนี้' : 
+                                    dateOpt === '3days' ? '3 วันก่อน' : 
+                                    dateOpt === '7days' ? '7 วันก่อน' : '30 วันก่อน';
+                      const isActive = logDateFilter === dateOpt;
+                      return (
+                        <Pressable
+                          key={dateOpt}
+                          onPress={() => setLogDateFilter(dateOpt)}
                           style={[
                             styles.chip,
                             { borderColor: colors.border },
@@ -610,81 +852,199 @@ export default function InventoryScreen() {
                       );
                     })}
                   </ScrollView>
+                </View>
+
+                {/* High Risk Individuals Switcher */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingHorizontal: 4 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="alert-circle" size={16} color={logHighRiskOnly ? colors.notification : colors.textMuted} />
+                    <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.text }}>กรองเฉพาะบุคคลกลุ่มเสี่ยงสูง (Spam/Abuse)</Text>
+                  </View>
+                  <Pressable 
+                    onPress={() => setLogHighRiskOnly(!logHighRiskOnly)}
+                    style={{
+                      width: 44,
+                      height: 24,
+                      borderRadius: 12,
+                      backgroundColor: logHighRiskOnly ? colors.notification : colors.border,
+                      padding: 2,
+                      justifyContent: 'center',
+                      alignItems: logHighRiskOnly ? 'flex-end' : 'flex-start'
+                    }}
+                  >
+                    <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFF' }} />
+                  </Pressable>
+                </View>
+
+                {/* High-Risk Individuals Drilling List */}
+                {highRiskUsersStats.length > 0 && (
+                  <View style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: colors.border + '40', paddingTop: 12 }}>
+                    <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, marginBottom: 8 }}>
+                      ผู้ใช้กลุ่มเสี่ยงสูง (แตะเพื่อกรองดูประวัติ):
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 4 }}>
+                      {highRiskUsersStats.map((item) => {
+                        const isSelected = logUserEmailFilter?.toLowerCase() === item.email.toLowerCase();
+                        return (
+                          <Pressable
+                            key={item.email}
+                            onPress={() => setLogUserEmailFilter(isSelected ? null : item.email)}
+                            style={[
+                              styles.highRiskUserCard,
+                              { 
+                                backgroundColor: isSelected ? colors.notification + '15' : colors.cardBackground, 
+                                borderColor: isSelected ? colors.notification : colors.border 
+                              }
+                            ]}
+                          >
+                            <View style={[styles.highRiskAvatar, { backgroundColor: colors.notification + '20' }]}>
+                              <Ionicons name="person" size={10} color={colors.notification} />
+                            </View>
+                            <View style={{ gap: 1, maxWidth: 120 }}>
+                              <Text style={[styles.highRiskName, { color: colors.text }]} numberOfLines={1}>
+                                {item.name}
+                              </Text>
+                              <Text style={[styles.highRiskEmail, { color: colors.textMuted }]} numberOfLines={1}>
+                                {item.email}
+                              </Text>
+                            </View>
+                            <View style={[styles.warningPill, { backgroundColor: colors.notification }]}>
+                              <Text style={styles.warningPillText}>{item.count}</Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+
+                {/* Active Specific User Filter Indicator */}
+                {logUserEmailFilter && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+                    <View style={[styles.activeUserBadge, { backgroundColor: colors.notification + '15', borderColor: colors.notification }]}>
+                      <Text style={[styles.activeUserBadgeText, { color: colors.notification }]}>
+                        กรองเฉพาะ: {logUserEmailFilter}
+                      </Text>
+                      <Pressable onPress={() => setLogUserEmailFilter(null)} style={{ padding: 2 }}>
+                        <Ionicons name="close-circle" size={14} color={colors.notification} />
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+
+                {/* Sorting and log count */}
+                <View style={[styles.filterSortRow, { marginTop: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, justifyContent: 'space-between' }]}>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted }}>
+                    พบ {processedAuditLogs.length} บันทึกกิจกรรม
+                  </Text>
                   
                   <Pressable
                     onPress={() => {
-                      setRecipeSort(prev => prev === 'latest' ? 'title-asc' : prev === 'title-asc' ? 'title-desc' : 'latest');
+                      setLogSort(prev => prev === 'latest' ? 'oldest' : 'latest');
                     }}
                     style={styles.sortSelectWrapper}
                   >
                     <Ionicons name="swap-vertical" size={14} color={colors.tint} />
                     <Text style={[styles.sortText, { color: colors.text }]}>
-                      เรียง: {recipeSort === 'latest' ? 'ล่าสุด' : recipeSort === 'title-asc' ? 'ก-ฮ' : 'ฮ-ก'}
+                      เรียง: {logSort === 'latest' ? 'ล่าสุด' : 'เก่าสุด'}
                     </Text>
                   </Pressable>
                 </View>
               </View>
 
-              {/* Recipes List */}
+              {/* Logs List */}
               <View style={styles.adminListContainer}>
-                {processedAdminRecipes.length === 0 ? (
-                  <Text style={[styles.emptyListText, { color: colors.textMuted }]}>ไม่พบสูตรอาหารในเงื่อนไขการค้นหา</Text>
+                {processedAuditLogs.length === 0 ? (
+                  <View style={[styles.emptyLogs, { backgroundColor: colors.cardBackground, borderColor: colors.border, paddingVertical: 40 }]}>
+                    <Ionicons name="document-text-outline" size={40} color={colors.textMuted} />
+                    <Text style={[styles.emptyLogsText, { color: colors.textMuted, marginTop: 8 }]}>ไม่พบข้อมูลในเงื่อนไขการกรอง</Text>
+                  </View>
                 ) : (
-                  processedAdminRecipes.map((item) => (
-                    <View key={item.id} style={[styles.adminListItem, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <Text style={[styles.listItemTitle, { color: colors.text, maxWidth: '65%' }]} numberOfLines={1}>
-                            {item.title}
-                          </Text>
-                          <View style={[styles.statusBadge, { backgroundColor: item.is_global ? colors.tint : '#8FADB0' }]}>
-                            <Text style={styles.statusBadgeText}>{item.is_global ? 'ส่วนกลาง' : 'ส่วนตัว'}</Text>
-                          </View>
-                          {!item.is_active && (
-                            <View style={[styles.statusBadge, { backgroundColor: '#888888' }]}>
-                              <Text style={styles.statusBadgeText}>ปิดอยู่</Text>
+                  processedAuditLogs.map((log) => {
+                    const iconCfg = getLogIconConfig(log.action);
+                    const risk = getLogRiskLevel(log.action);
+                    
+                    let riskColor = colors.textMuted;
+                    let riskBg = colors.border + '30';
+                    let riskText = 'เสี่ยงต่ำ';
+                    if (risk === 'HIGH') {
+                      riskColor = colors.notification;
+                      riskBg = colors.notification + '12';
+                      riskText = 'เสี่ยงสูง 🚨';
+                    } else if (risk === 'MEDIUM') {
+                      riskColor = '#D4A373';
+                      riskBg = '#D4A37320';
+                      riskText = 'ปานกลาง ⚠️';
+                    }
+
+                    const targetEmail = extractLogEmail(log);
+                    const isSpammer = targetEmail && highRiskEmails.has(targetEmail.toLowerCase().trim());
+
+                    return (
+                      <View 
+                        key={log.id} 
+                        style={[
+                          styles.logCard, 
+                          { 
+                            backgroundColor: colors.cardBackground, 
+                            borderColor: risk === 'HIGH' ? colors.notification : colors.border,
+                            borderWidth: 1.5,
+                            flexDirection: 'column',
+                            alignItems: 'stretch'
+                          }
+                        ]}
+                      >
+                        {/* Risk level badge */}
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <View style={[styles.statusBadge, { backgroundColor: riskColor }]}>
+                              <Text style={styles.statusBadgeText}>{log.action}</Text>
                             </View>
-                          )}
+                            {isSpammer && (
+                              <View style={[styles.statusBadge, { backgroundColor: '#FFD166' }]}>
+                                <Text style={[styles.statusBadgeText, { color: '#2F3E46' }]}>กลุ่มเสี่ยงสูง</Text>
+                              </View>
+                            )}
+                          </View>
+                          <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: riskBg }}>
+                            <Text style={{ fontSize: 9, fontWeight: 'bold', color: riskColor }}>{riskText}</Text>
+                          </View>
                         </View>
-                        <Text style={[styles.listItemSub, { color: colors.textMuted }]}>
-                          ระดับ: {item.difficulty} | เวลา: {item.prep_time}
+
+                        <Text style={[styles.logDetails, { color: colors.text, fontSize: 13, lineHeight: 18, marginVertical: 4 }]}>
+                          {log.details}
                         </Text>
+                        
+                        <View style={[styles.logMeta, { borderTopWidth: 1, borderTopColor: colors.border + '40', paddingTop: 6, marginTop: 4 }]}>
+                          <Text style={[styles.logActor, { color: colors.tint, fontSize: 10 }]}>
+                            เป้าหมาย: {targetEmail || 'ระบบ'}
+                          </Text>
+                          <Text style={[styles.logTime, { color: colors.textMuted, fontSize: 10 }]}>
+                            {formatLogTime(log.created_at)}
+                          </Text>
+                        </View>
                       </View>
-
-                      {/* Action buttons */}
-                      <View style={styles.listActionRow}>
-                        {actionLoading === item.id ? (
-                          <ActivityIndicator color={colors.tint} size="small" />
-                        ) : (
-                          <>
-                            <Pressable
-                              style={[
-                                styles.actionBtn,
-                                { backgroundColor: item.is_active ? colors.status.fresh : colors.textMuted }
-                              ]}
-                              onPress={() => handleToggleRecipe(item.id, item.title, item.is_active)}
-                            >
-                              <Ionicons name={item.is_active ? 'eye-outline' : 'eye-off-outline'} size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>{item.is_active ? 'เปิดอยู่' : 'ปิดอยู่'}</Text>
-                            </Pressable>
-
-                            <Pressable
-                              style={[styles.actionBtn, { backgroundColor: colors.notification }]}
-                              onPress={() => handleDeleteRecipe(item.id, item.title)}
-                            >
-                              <Ionicons name="trash-outline" size={14} color="#FFF" />
-                              <Text style={styles.actionBtnText}>ลบ</Text>
-                            </Pressable>
-                          </>
-                        )}
-                      </View>
-                    </View>
-                  ))
+                    );
+                  })
                 )}
               </View>
             </View>
           )}
         </ScrollView>
+
+        <CustomAlertModal
+          visible={alertConfig.visible}
+          title={alertConfig.title}
+          message={alertConfig.message}
+          icon={alertConfig.icon}
+          iconColor={alertConfig.iconColor}
+          confirmText={alertConfig.confirmText}
+          cancelText={alertConfig.cancelText}
+          confirmColor={alertConfig.confirmColor}
+          onConfirm={alertConfig.onConfirm}
+          onClose={closeAlert}
+          colors={colors}
+        />
       </View>
     );
   }
@@ -695,15 +1055,33 @@ export default function InventoryScreen() {
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
-        {/* Custom Premium Header */}
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.dateText, { color: colors.textMuted }]}>
-              {getThaiDateString()} {user ? `• สวัสดี, ${user.name} 👋` : '• ผู้เยี่ยมชม ☁️'}
-            </Text>
-            <Text style={[styles.logoText, { color: colors.text }]}>FridgeMate 🥦</Text>
-          </View>
+      {/* Custom Premium Header */}
+      <View style={styles.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.dateText, { color: colors.textMuted }]}>
+            {getThaiDateString()} {user ? `• สวัสดี, ${user.name} 👋` : '• ผู้เยี่ยมชม ☁️'}
+          </Text>
+          <Text style={[styles.logoText, { color: colors.text }]}>FridgeMate 🥦</Text>
+        </View>
+        
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Pressable
+            onPress={() => router.push('/expiry-center')}
+            style={({ pressed }) => [
+              styles.notificationBell,
+              { 
+                borderColor: colors.border, 
+                backgroundColor: colors.cardBackground,
+                opacity: pressed ? 0.7 : 1 
+              }
+            ]}
+          >
+            <Ionicons name="notifications-outline" size={22} color={colors.text} />
+            {expiringSoonItems.length > 0 && (
+              <View style={[styles.bellBadge, { backgroundColor: colors.notification }]} />
+            )}
+          </Pressable>
+
           {user ? (
             <Pressable
               onPress={() => router.push('/profile')}
@@ -723,9 +1101,14 @@ export default function InventoryScreen() {
             </Pressable>
           )}
         </View>
+      </View>
+
+      <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
 
         {/* Expiration Alerts Banner */}
-        <ExpiryAlertBanner items={expiringSoonItems} colors={colors} />
+        <Pressable onPress={() => router.push('/expiry-center')}>
+          <ExpiryAlertBanner items={expiringSoonItems} colors={colors} />
+        </Pressable>
 
         {/* Quick Add Form Component */}
         <QuickAddCard onAdd={addIngredient} colors={colors} />
@@ -801,6 +1184,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: '#FFF',
+  },
+  notificationBell: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  bellBadge: {
+    position: 'absolute',
+    top: 9,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   listSection: {
     paddingHorizontal: 20,
@@ -1041,6 +1441,76 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   sortText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  logStatsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 4,
+  },
+  logStatPill: {
+    flex: 1,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  logStatLabel: {
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+  logStatValue: {
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  highRiskUserCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    gap: 8,
+    minWidth: 160,
+  },
+  highRiskAvatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  highRiskName: {
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  highRiskEmail: {
+    fontSize: 8,
+  },
+  warningPill: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 8,
+  },
+  warningPillText: {
+    color: '#FFF',
+    fontSize: 8,
+    fontWeight: 'bold',
+  },
+  activeUserBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 8,
+    paddingRight: 4,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1.5,
+  },
+  activeUserBadgeText: {
     fontSize: 10,
     fontWeight: 'bold',
   },

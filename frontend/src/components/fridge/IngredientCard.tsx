@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { StyleSheet, View, Text, TextInput, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Ingredient } from '@/services/api';
 import { ColorTheme } from '@/constants/Colors';
+import { Ingredient } from '@/services/api';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CATEGORY_MAP } from './CategorySelector';
 
 interface IngredientCardProps {
@@ -107,7 +107,7 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
               onChangeText={setEditUnit}
             />
           </View>
-          
+
           <View style={styles.editFormRow}>
             <View style={styles.inputWrapper}>
               <Text style={styles.editLabel}>หมดอายุวันที่:</Text>
@@ -149,15 +149,15 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
             <Text style={[styles.itemCategory, { color: colors.textMuted }]}>
               {CATEGORY_MAP[item.category]?.label || item.category}
             </Text>
-            
+
             <View style={[styles.freshnessBadge, { backgroundColor: statusColor + '18' }]}>
               <View style={[styles.badgeDot, { backgroundColor: statusColor }]} />
               <Text style={[styles.freshnessText, { color: statusColor }]}>
                 {item.days_left === undefined || item.days_left < 0
                   ? 'หมดอายุแล้ว'
                   : item.days_left === 0
-                  ? 'หมดอายุวันนี้'
-                  : `อีก ${item.days_left} วันหมดอายุ`}
+                    ? 'หมดอายุวันนี้'
+                    : `อีก ${item.days_left} วันหมดอายุ`}
               </Text>
             </View>
           </View>
@@ -174,7 +174,7 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
               onPress={handleConsume}
             >
               <Ionicons name="restaurant" size={14} color="#FFF" />
-              <Text style={styles.consumeBtnText}>กิน</Text>
+              <Text style={styles.consumeBtnText}>ทานแล้ว</Text>
             </Pressable>
           </View>
         </View>

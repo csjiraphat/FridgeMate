@@ -7,6 +7,7 @@ import {
   Pressable,
   ActivityIndicator,
   useColorScheme,
+  Alert,
 } from 'react-native';
 import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
@@ -21,7 +22,7 @@ import { AuthWarningModal } from '@/components/common/AuthWarningModal';
 import { SearchBar } from '@/components/common/SearchBar';
 
 export default function RecipesScreen() {
-  const { recipes, isLoading, toggleFavorite, addCustomRecipe, user } = useFridge();
+  const { recipes, isLoading, toggleFavorite, addCustomRecipe, updateCustomRecipe, deleteRecipe, toggleRecipeActive, user } = useFridge();
   const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
 
@@ -34,6 +35,30 @@ export default function RecipesScreen() {
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [authModalVisible, setAuthModalVisible] = useState(false);
+  const [recipeToEdit, setRecipeToEdit] = useState<Recipe | null>(null);
+
+  const handleSaveRecipe = async (data: any) => {
+    if (data.recipeId) {
+      await updateCustomRecipe(data.recipeId, {
+        title: data.title,
+        prepTime: data.prepTime,
+        difficulty: data.difficulty,
+        instructions: data.instructions,
+        ingredients: data.ingredients,
+        imageUri: data.imageUri,
+        deleteImage: data.deleteImage,
+      });
+    } else {
+      await addCustomRecipe({
+        title: data.title,
+        prepTime: data.prepTime,
+        difficulty: data.difficulty,
+        instructions: data.instructions,
+        ingredients: data.ingredients,
+        imageUri: data.imageUri,
+      });
+    }
+  };
 
   // Filtered recipes
   const displayRecipes = useMemo(() => {
@@ -66,40 +91,42 @@ export default function RecipesScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Sub tabs selector */}
-      <View style={[styles.subTabContainer, { borderBottomColor: colors.border }]}>
-        <Pressable
-          style={[
-            styles.subTabButton,
-            activeSubTab === 'recommend' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
-          ]}
-          onPress={() => setActiveSubTab('recommend')}
-        >
-          <Text
+      {user?.role !== 'admin' && (
+        <View style={[styles.subTabContainer, { borderBottomColor: colors.border }]}>
+          <Pressable
             style={[
-              styles.subTabText,
-              { color: activeSubTab === 'recommend' ? colors.text : colors.textMuted }
+              styles.subTabButton,
+              activeSubTab === 'recommend' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
             ]}
+            onPress={() => setActiveSubTab('recommend')}
           >
-            เมนูแนะนำตามตู้เย็น
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[
-            styles.subTabButton,
-            activeSubTab === 'favorite' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
-          ]}
-          onPress={() => setActiveSubTab('favorite')}
-        >
-          <Text
+            <Text
+              style={[
+                styles.subTabText,
+                { color: activeSubTab === 'recommend' ? colors.text : colors.textMuted }
+              ]}
+            >
+              เมนูแนะนำตามตู้เย็น
+            </Text>
+          </Pressable>
+          <Pressable
             style={[
-              styles.subTabText,
-              { color: activeSubTab === 'favorite' ? colors.text : colors.textMuted }
+              styles.subTabButton,
+              activeSubTab === 'favorite' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
             ]}
+            onPress={() => setActiveSubTab('favorite')}
           >
-            เมนูโปรดของคุณ ⭐
-          </Text>
-        </Pressable>
-      </View>
+            <Text
+              style={[
+                styles.subTabText,
+                { color: activeSubTab === 'favorite' ? colors.text : colors.textMuted }
+              ]}
+            >
+              เมนูโปรดของคุณ ⭐
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Search Bar Component */}
       <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 2 }}>
@@ -154,6 +181,23 @@ export default function RecipesScreen() {
                 onAuthRequired={() => setAuthModalVisible(true)}
                 onPress={() => setSelectedRecipe(recipe)}
                 colors={colors}
+                onEdit={(rec) => {
+                  setRecipeToEdit(rec);
+                  setAddModalVisible(true);
+                }}
+                onDelete={async (id) => {
+                  Alert.alert(
+                    'ยืนยันการลบสูตรอาหาร',
+                    'คุณแน่ใจหรือไม่ที่จะลบสูตรอาหารนี้ออกจากระบบ?',
+                    [
+                      { text: 'ยกเลิก', style: 'cancel' },
+                      { text: 'ลบ', style: 'destructive', onPress: () => deleteRecipe(id) }
+                    ]
+                  );
+                }}
+                onToggleActive={async (id, currentActive) => {
+                  await toggleRecipeActive(id, !currentActive);
+                }}
               />
             ))}
           </View>
@@ -163,7 +207,14 @@ export default function RecipesScreen() {
       {/* Floating Add Recipe Button */}
       <Pressable
         style={[styles.fabBtn, { backgroundColor: colors.text }]}
-        onPress={() => user ? setAddModalVisible(true) : setAuthModalVisible(true)}
+        onPress={() => {
+          if (user) {
+            setRecipeToEdit(null);
+            setAddModalVisible(true);
+          } else {
+            setAuthModalVisible(true);
+          }
+        }}
       >
         <Ionicons name={user?.role === 'admin' ? 'globe-outline' : 'add'} size={20} color="#FFF" />
         <Text style={styles.fabBtnText}>
@@ -181,10 +232,14 @@ export default function RecipesScreen() {
       {/* Add Custom Recipe Modal */}
       <AddRecipeModal
         visible={addModalVisible}
-        onClose={() => setAddModalVisible(false)}
-        onSave={addCustomRecipe}
+        onClose={() => {
+          setAddModalVisible(false);
+          setRecipeToEdit(null);
+        }}
+        onSave={handleSaveRecipe}
         colors={colors}
         isAdmin={user?.role === 'admin'}
+        recipeToEdit={recipeToEdit}
       />
 
       {/* Auth Warning Modal */}

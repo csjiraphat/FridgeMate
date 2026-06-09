@@ -70,6 +70,17 @@ export interface AuditLog {
   created_at: string;
 }
 
+export interface ExpiredIngredient {
+  id: string;
+  user_id: string;
+  name: string;
+  category: string;
+  quantity: number;
+  unit: string;
+  expiry_date: string;
+  expired_at: string;
+}
+
 export const api = {
   // Authentication Endpoints
   async register(data: { email: string; password?: string; name: string }): Promise<User> {
@@ -172,6 +183,53 @@ export const api = {
     return json.data;
   },
 
+  async lookupBarcodeWithGemini(barcode: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }> {
+    const res = await fetch(`${BASE_URL}/ingredients/lookup-barcode?barcode=${barcode}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async scanImageForQR(imageUri: string): Promise<string> {
+    // XMLHttpRequest is required for reliable multipart/form-data uploads in React Native.
+    // fetch() with FormData hits "Unsupported FormDataPart implementation" on Hermes/JSC.
+    return new Promise((resolve, reject) => {
+      const uriParts = imageUri.split('/');
+      const fileName = uriParts[uriParts.length - 1] || 'scan.jpg';
+      const ext = fileName.split('.').pop()?.toLowerCase();
+      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+
+      const formData = new FormData();
+      formData.append('image', {
+        uri: imageUri,
+        type: mimeType,
+        name: fileName,
+      } as any);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE_URL}/ingredients/scan-image`);
+      xhr.setRequestHeader('Accept', 'application/json');
+
+      xhr.onload = () => {
+        try {
+          const json = JSON.parse(xhr.responseText);
+          if (json.success) {
+            resolve(json.data);
+          } else {
+            reject(new Error(json.error || 'สแกนไม่สำเร็จ'));
+          }
+        } catch {
+          reject(new Error('ไม่สามารถแปลงข้อมูลจาก server ได้'));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('ไม่สามารถเชื่อมต่อกับ server ได้'));
+      xhr.ontimeout = () => reject(new Error('หมดเวลาการเชื่อมต่อ'));
+      xhr.timeout = 30000;
+      xhr.send(formData);
+    });
+  },
+
   async classifyIngredient(name: string): Promise<{ category: string; unit: string; expiryDays: number; source: string }> {
     const res = await fetch(`${BASE_URL}/ingredients/classify?name=${encodeURIComponent(name)}`);
     const json = await res.json();
@@ -226,15 +284,137 @@ export const api = {
     difficulty: string;
     instructions: string[];
     ingredients: { name: string; amount: string }[];
+    imageUri?: string;
   }): Promise<Recipe> {
-    const res = await fetch(`${BASE_URL}/recipes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, ...data })
+    if (!data.imageUri) {
+      const res = await fetch(`${BASE_URL}/recipes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, ...data })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error);
+      return json.data;
+    }
+
+    return new Promise((resolve, reject) => {
+      const uriParts = data.imageUri!.split('/');
+      const fileName = uriParts[uriParts.length - 1] || 'recipe.jpg';
+      const ext = fileName.split('.').pop()?.toLowerCase();
+      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+
+      const formData = new FormData();
+      formData.append('userId', userId);
+      formData.append('title', data.title);
+      formData.append('prepTime', data.prepTime);
+      formData.append('difficulty', data.difficulty);
+      formData.append('instructions', JSON.stringify(data.instructions));
+      formData.append('ingredients', JSON.stringify(data.ingredients));
+      
+      formData.append('image', {
+        uri: data.imageUri,
+        type: mimeType,
+        name: fileName,
+      } as any);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE_URL}/recipes`);
+      xhr.setRequestHeader('Accept', 'application/json');
+
+      xhr.onload = () => {
+        try {
+          const json = JSON.parse(xhr.responseText);
+          if (json.success) {
+            resolve(json.data);
+          } else {
+            reject(new Error(json.error || 'ไม่สามารถบันทึกสูตรอาหารได้'));
+          }
+        } catch {
+          reject(new Error('ไม่สามารถแปลงข้อมูลจาก server ได้'));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('ไม่สามารถเชื่อมต่อกับ server ได้'));
+      xhr.ontimeout = () => reject(new Error('หมดเวลาการเชื่อมต่อ'));
+      xhr.timeout = 30000;
+      xhr.send(formData);
+    });
+  },
+
+  async updateCustomRecipe(recipeId: string, userId: string, data: {
+    title: string;
+    prepTime: string;
+    difficulty: string;
+    instructions: string[];
+    ingredients: { name: string; amount: string }[];
+    imageUri?: string;
+    deleteImage?: boolean;
+  }): Promise<Recipe> {
+    if (!data.imageUri) {
+      const res = await fetch(`${BASE_URL}/recipes/${recipeId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, ...data })
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error);
+      return json.data;
+    }
+
+    return new Promise((resolve, reject) => {
+      const uriParts = data.imageUri!.split('/');
+      const fileName = uriParts[uriParts.length - 1] || 'recipe.jpg';
+      const ext = fileName.split('.').pop()?.toLowerCase();
+      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+
+      const formData = new FormData();
+      formData.append('userId', userId);
+      formData.append('title', data.title);
+      formData.append('prepTime', data.prepTime);
+      formData.append('difficulty', data.difficulty);
+      formData.append('instructions', JSON.stringify(data.instructions));
+      formData.append('ingredients', JSON.stringify(data.ingredients));
+      if (data.deleteImage) {
+        formData.append('deleteImage', 'true');
+      }
+      
+      formData.append('image', {
+        uri: data.imageUri,
+        type: mimeType,
+        name: fileName,
+      } as any);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `${BASE_URL}/recipes/${recipeId}`);
+      xhr.setRequestHeader('Accept', 'application/json');
+
+      xhr.onload = () => {
+        try {
+          const json = JSON.parse(xhr.responseText);
+          if (json.success) {
+            resolve(json.data);
+          } else {
+            reject(new Error(json.error || 'ไม่สามารถแก้ไขสูตรอาหารได้'));
+          }
+        } catch {
+          reject(new Error('ไม่สามารถแปลงข้อมูลจาก server ได้'));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('ไม่สามารถเชื่อมต่อกับ server ได้'));
+      xhr.ontimeout = () => reject(new Error('หมดเวลาการเชื่อมต่อ'));
+      xhr.timeout = 30000;
+      xhr.send(formData);
+    });
+  },
+
+  async deleteRecipe(userId: string, recipeId: string): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/recipes/${recipeId}?userId=${userId}`, {
+      method: 'DELETE'
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
-    return json.data;
+    return true;
   },
 
   // Health/Status check (for live backend sync detecting server restarts)
@@ -300,6 +480,60 @@ export const api = {
 
   async adminGetAuditLogs(adminId: string): Promise<AuditLog[]> {
     const res = await fetch(`${BASE_URL}/auth/admin/audit-logs?adminId=${adminId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  // Expired History Endpoints
+  async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
+    const res = await fetch(`${BASE_URL}/ingredients/expired?userId=${userId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async clearAllExpiredIngredients(userId: string): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/ingredients/expired/all?userId=${userId}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/ingredients/expired/${id}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  async deleteIngredientWithAction(id: string, action: 'consume' | 'expired'): Promise<boolean> {
+    const res = await fetch(`${BASE_URL}/ingredients/${id}?action=${action}`, {
+      method: 'DELETE'
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return true;
+  },
+
+  // Recommended Quick Recipes
+  async getQuickRecommendRecipes(userId: string): Promise<Recipe[]> {
+    const res = await fetch(`${BASE_URL}/recipes/quick-recommend?userId=${userId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async generateAIQuickRecipe(userId: string, ingredientNames: string[]): Promise<Recipe> {
+    const res = await fetch(`${BASE_URL}/recipes/ai-quick-recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ingredientNames })
+    });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;

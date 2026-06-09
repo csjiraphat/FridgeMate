@@ -50,29 +50,122 @@ router.post('/register', async (req: Request, res: Response) => {
   }
 });
 
+interface LoginTracker {
+  failedAttempts: number;
+  lastFailedTime: number;
+  lockoutUntil: number;
+}
+
+const loginTracker = new Map<string, LoginTracker>();
+
 // POST /api/auth/login - User login
 router.post('/login', async (req: Request, res: Response) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ success: false, error: 'กรุณากรอกอีเมลและรหัสผ่าน' });
+  }
+
+  const emailKey = email.toLowerCase().trim();
+  const now = Date.now();
+  const tracker = loginTracker.get(emailKey) || { failedAttempts: 0, lastFailedTime: 0, lockoutUntil: 0 };
+
+  // Check lockout
+  if (tracker.lockoutUntil > now) {
+    const diffMs = tracker.lockoutUntil - now;
+    const minutesLeft = Math.floor(diffMs / 1000 / 60);
+    const secondsLeft = Math.ceil((diffMs / 1000) % 60);
+    const timeString = `${minutesLeft} นาที ${secondsLeft} วินาที`;
+
+    // Log login spam attempt during lockout
+    await db.addAuditLog(
+      'system@fridgemate.com',
+      'LOGIN_SPAM_LIMIT',
+      `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีผู้ใช้งานที่ถูกล็อก ${email} พยายามเข้าใช้งาน (เวลารอคงเหลือ ${timeString})`
+    );
+
+    return res.status(429).json({
+      success: false,
+      error: `คุณพยายามเข้าสู่ระบบผิดพลาดบ่อยเกินไป บัญชีนี้ถูกระงับการเข้าสู่ระบบชั่วคราว กรุณารออีก ${timeString} แล้วลองใหม่อีกครั้ง`
+    });
+  }
+
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ success: false, error: 'กรุณากรอกอีเมลและรหัสผ่าน' });
-    }
-
     const user = await db.findUserByEmail(email);
     if (!user) {
+      // Failed login - user not found
+      tracker.failedAttempts += 1;
+      tracker.lastFailedTime = now;
+      if (tracker.failedAttempts >= 5) {
+        tracker.lockoutUntil = now + 15 * 60 * 1000; // 15 minutes lockout
+        await db.addAuditLog(
+          'system@fridgemate.com',
+          'LOGIN_LOCKOUT',
+          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${email} กรอกข้อมูลผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`
+        );
+      } else {
+        await db.addAuditLog(
+          'system@fridgemate.com',
+          'LOGIN_FAILED',
+          `ความพยายามเข้าสู่ระบบล้มเหลว: ไม่พบอีเมลผู้ใช้งาน ${email} ในระบบ (ครั้งที่ ${tracker.failedAttempts}/5)`
+        );
+      }
+      loginTracker.set(emailKey, tracker);
+
       return res.status(400).json({ success: false, error: 'ไม่พบผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
     }
 
-    // ตรวจสอบการแบน
+    // Check ban status
     if (user.is_banned) {
+      await db.addAuditLog(
+        user.email,
+        'LOGIN_BANNED',
+        `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีที่ถูกระงับการใช้งาน ${user.name} (${user.email}) พยายามเข้าใช้งานระบบ`
+      );
       return res.status(403).json({ success: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' });
     }
 
     // Verify password hash
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) {
+      // Failed login - wrong password
+      tracker.failedAttempts += 1;
+      tracker.lastFailedTime = now;
+      if (tracker.failedAttempts >= 5) {
+        tracker.lockoutUntil = now + 15 * 60 * 1000; // 15 minutes lockout
+        await db.addAuditLog(
+          'system@fridgemate.com',
+          'LOGIN_LOCKOUT',
+          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${user.email} ป้อนรหัสผ่านผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`
+        );
+      } else {
+        await db.addAuditLog(
+          user.email,
+          'LOGIN_FAILED',
+          `ความพยายามเข้าสู่ระบบล้มเหลว: บัญชีผู้ใช้งาน ${user.name} (${user.email}) ป้อนรหัสผ่านไม่ถูกต้อง (ครั้งที่ ${tracker.failedAttempts}/5)`
+        );
+      }
+      loginTracker.set(emailKey, tracker);
+
       return res.status(400).json({ success: false, error: 'ไม่พบผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    }
+
+    // Successful login - reset failure tracker
+    loginTracker.delete(emailKey);
+
+    // Audit logs for login types
+    if (user.requires_password_change) {
+      await db.addAuditLog(
+        user.email,
+        'TEMP_PASSWORD_LOGIN',
+        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จด้วยรหัสผ่านชั่วคราว`
+      );
+    } else {
+      await db.addAuditLog(
+        user.email,
+        'USER_LOGIN',
+        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จ`
+      );
     }
 
     const { password_hash, ...userProfile } = user;

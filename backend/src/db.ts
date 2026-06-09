@@ -50,6 +50,18 @@ export interface AuditLog {
   created_at: string;
 }
 
+export interface ExpiredIngredient {
+  id: string;
+  user_id: string;
+  name: string;
+  category: string;
+  quantity: number;
+  unit: string;
+  expiry_date: string;
+  expired_at: string;
+}
+
+
 
 // Default global recipes
 const DEFAULT_RECIPES: Recipe[] = [
@@ -149,12 +161,21 @@ export interface IDatabase {
   getIngredients(userId: string): Promise<Ingredient[]>;
   addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
   updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
-  deleteIngredient(id: string): Promise<boolean>;
+  deleteIngredient(id: string, action?: string): Promise<boolean>;
+
+  // Expired History Methods
+  getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]>;
+  addExpiredIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<ExpiredIngredient>;
+  deleteExpiredIngredient(id: string): Promise<boolean>;
+  clearAllExpiredIngredients(userId: string): Promise<boolean>;
 
   // Recipes Methods
   getRecipes(userId: string): Promise<Recipe[]>;
   toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean>;
-  addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], isGlobal?: boolean): Promise<Recipe>;
+  addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], isGlobal?: boolean, imageUrl?: string): Promise<Recipe>;
+  updateCustomRecipe(recipeId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], imageUrl?: string | null): Promise<Recipe>;
+  getAiUsageCount(userId: string): Promise<number>;
+  logAiUsage(userId: string): Promise<void>;
 
   // Admin Controls Methods
   getAllUsers(): Promise<User[]>;
@@ -192,6 +213,28 @@ class PostgresDatabase implements IDatabase {
     this.initIngredientDictionaryTable().catch(err => {
       console.error('[Database] Failed to initialize ingredient_dictionary table:', err.message);
     });
+    this.initExpiredIngredientsTable().catch(err => {
+      console.error('[Database] Failed to initialize expired_ingredients table:', err.message);
+    });
+    this.initAiUsageLogsTable().catch(err => {
+      console.error('[Database] Failed to initialize ai_usage_logs table:', err.message);
+    });
+  }
+
+  private async initExpiredIngredientsTable() {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS expired_ingredients (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name VARCHAR(255) NOT NULL,
+        category VARCHAR(100) NOT NULL,
+        quantity NUMERIC(10, 2) NOT NULL DEFAULT 1.00,
+        unit VARCHAR(50) NOT NULL,
+        expiry_date DATE NOT NULL,
+        expired_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    console.log('[Database] Checked/created expired_ingredients table successfully');
   }
 
   private async initIngredientDictionaryTable() {
@@ -304,8 +347,51 @@ class PostgresDatabase implements IDatabase {
     return res.rows[0];
   }
 
-  async deleteIngredient(id: string): Promise<boolean> {
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
+    if (action === 'expired') {
+      const fetchRes = await this.pool.query('SELECT * FROM ingredients WHERE id = $1', [id]);
+      if (fetchRes.rows.length > 0) {
+        const ing = fetchRes.rows[0];
+        const expiryDateStr = ing.expiry_date instanceof Date ? ing.expiry_date.toISOString().split('T')[0] : String(ing.expiry_date).split('T')[0];
+        await this.addExpiredIngredient(
+          ing.user_id,
+          ing.name,
+          ing.category,
+          parseFloat(ing.quantity) || 1,
+          ing.unit || 'ชิ้น',
+          expiryDateStr
+        );
+      }
+    }
     const res = await this.pool.query('DELETE FROM ingredients WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
+    const res = await this.pool.query(
+      'SELECT *, expired_at::text as expired_at FROM expired_ingredients WHERE user_id = $1 ORDER BY expired_at DESC',
+      [userId]
+    );
+    return res.rows;
+  }
+
+  async addExpiredIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<ExpiredIngredient> {
+    const res = await this.pool.query(
+      `INSERT INTO expired_ingredients (user_id, name, category, quantity, unit, expiry_date) 
+       VALUES ($1, $2, $3, $4, $5, $6) 
+       RETURNING *, expired_at::text as expired_at`,
+      [userId, name, category, quantity, unit, expiryDate]
+    );
+    return res.rows[0];
+  }
+
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM expired_ingredients WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async clearAllExpiredIngredients(userId: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM expired_ingredients WHERE user_id = $1', [userId]);
     return (res.rowCount ?? 0) > 0;
   }
 
@@ -386,17 +472,18 @@ class PostgresDatabase implements IDatabase {
     difficulty: string,
     instructions: string[],
     ingredients: { name: string; amount: string }[],
-    isGlobal: boolean = false
+    isGlobal: boolean = false,
+    imageUrl?: string
   ): Promise<Recipe> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
 
       const recipeRes = await client.query(
-        `INSERT INTO recipes (title, prep_time, difficulty, instructions, created_by, is_global, is_active) 
-         VALUES ($1, $2, $3, $4, $5, $6, TRUE) 
+        `INSERT INTO recipes (title, prep_time, difficulty, instructions, created_by, is_global, is_active, image_url) 
+         VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7) 
          RETURNING *`,
-        [title, prepTime, difficulty, instructions, userId, isGlobal]
+        [title, prepTime, difficulty, instructions, userId, isGlobal, imageUrl]
       );
 
       const newRecipe: Recipe = recipeRes.rows[0];
@@ -419,6 +506,91 @@ class PostgresDatabase implements IDatabase {
     } finally {
       client.release();
     }
+  }
+
+  async updateCustomRecipe(
+    recipeId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[],
+    imageUrl?: string | null
+  ): Promise<Recipe> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 1. Update the recipe table
+      let updateQuery = `
+        UPDATE recipes 
+        SET title = $1, prep_time = $2, difficulty = $3, instructions = $4, updated_at = CURRENT_TIMESTAMP
+      `;
+      const queryParams: any[] = [title, prepTime, difficulty, instructions];
+
+      if (imageUrl !== undefined) {
+        updateQuery += `, image_url = $5 WHERE id = $6 RETURNING *`;
+        queryParams.push(imageUrl, recipeId);
+      } else {
+        updateQuery += ` WHERE id = $5 RETURNING *`;
+        queryParams.push(recipeId);
+      }
+
+      const recipeRes = await client.query(updateQuery, queryParams);
+      if (recipeRes.rows.length === 0) {
+        throw new Error('Recipe not found');
+      }
+
+      const updatedRecipe: Recipe = recipeRes.rows[0];
+      updatedRecipe.ingredients = [];
+
+      // 2. Delete existing ingredients
+      await client.query('DELETE FROM recipe_ingredients WHERE recipe_id = $1', [recipeId]);
+
+      // 3. Re-insert new ingredients
+      for (const ing of ingredients) {
+        await client.query(
+          'INSERT INTO recipe_ingredients (recipe_id, name, amount) VALUES ($1, $2, $3)',
+          [recipeId, ing.name, ing.amount]
+        );
+        updatedRecipe.ingredients.push({ name: ing.name, amount: ing.amount });
+      }
+
+      await client.query('COMMIT');
+      updatedRecipe.is_favorite = false;
+      return updatedRecipe;
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async initAiUsageLogsTable() {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS ai_usage_logs (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        used_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    console.log('[Database] Checked/created ai_usage_logs table successfully');
+  }
+
+  async getAiUsageCount(userId: string): Promise<number> {
+    const res = await this.pool.query(
+      `SELECT COUNT(*)::integer as count FROM ai_usage_logs WHERE user_id = $1 AND used_at >= CURRENT_DATE`,
+      [userId]
+    );
+    return res.rows[0]?.count || 0;
+  }
+
+  async logAiUsage(userId: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ai_usage_logs (user_id) VALUES ($1)`,
+      [userId]
+    );
   }
 
   // Admin Controls Methods
@@ -532,6 +704,8 @@ class MockDatabase implements IDatabase {
   private favorites: Set<string> = new Set();
   private auditLogs: AuditLog[] = [];
   private mockClassifications: Record<string, any> = {};
+  private expiredIngredients: ExpiredIngredient[] = [];
+  private aiUsageLogs: { userId: string; usedAt: string }[] = [];
   private dbPath: string;
 
   constructor() {
@@ -561,6 +735,8 @@ class MockDatabase implements IDatabase {
         if (data.favorites) this.favorites = new Set(data.favorites);
         if (data.auditLogs) this.auditLogs = data.auditLogs;
         if (data.classifications) this.mockClassifications = data.classifications;
+        if (data.expiredIngredients) this.expiredIngredients = data.expiredIngredients;
+        if (data.aiUsageLogs) this.aiUsageLogs = data.aiUsageLogs;
 
       } else {
         // Initial setup
@@ -673,7 +849,9 @@ class MockDatabase implements IDatabase {
         recipes: this.recipes,
         favorites: Array.from(this.favorites),
         auditLogs: this.auditLogs,
-        classifications: this.mockClassifications
+        classifications: this.mockClassifications,
+        expiredIngredients: this.expiredIngredients,
+        aiUsageLogs: this.aiUsageLogs
       };
       fs.writeFileSync(this.dbPath, JSON.stringify(dataToSave, null, 2), 'utf8');
     } catch (err) {
@@ -795,12 +973,56 @@ class MockDatabase implements IDatabase {
     };
   }
 
-  async deleteIngredient(id: string): Promise<boolean> {
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
+    if (action === 'expired') {
+      const ing = this.ingredients.find(x => x.id === id);
+      if (ing) {
+        await this.addExpiredIngredient(ing.user_id, ing.name, ing.category, ing.quantity, ing.unit, ing.expiry_date);
+      }
+    }
     const initialLength = this.ingredients.length;
     this.ingredients = this.ingredients.filter((ing) => ing.id !== id);
     const deleted = this.ingredients.length < initialLength;
     if (deleted) this.saveData();
     return deleted;
+  }
+
+  async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
+    return this.expiredIngredients
+      .filter((x) => x.user_id === userId)
+      .sort((a, b) => new Date(b.expired_at).getTime() - new Date(a.expired_at).getTime());
+  }
+
+  async addExpiredIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<ExpiredIngredient> {
+    const newExpired: ExpiredIngredient = {
+      id: `exp-${Math.random().toString(36).substring(2, 9)}`,
+      user_id: userId,
+      name,
+      category,
+      quantity,
+      unit,
+      expiry_date: expiryDate,
+      expired_at: new Date().toISOString()
+    };
+    this.expiredIngredients.push(newExpired);
+    this.saveData();
+    return newExpired;
+  }
+
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const initialLength = this.expiredIngredients.length;
+    this.expiredIngredients = this.expiredIngredients.filter((x) => x.id !== id);
+    const deleted = this.expiredIngredients.length < initialLength;
+    if (deleted) this.saveData();
+    return deleted;
+  }
+
+  async clearAllExpiredIngredients(userId: string): Promise<boolean> {
+    const initialLength = this.expiredIngredients.length;
+    this.expiredIngredients = this.expiredIngredients.filter((x) => x.user_id !== userId);
+    const cleared = this.expiredIngredients.length < initialLength;
+    if (cleared) this.saveData();
+    return cleared;
   }
 
   // Recipes
@@ -841,7 +1063,8 @@ class MockDatabase implements IDatabase {
     difficulty: string,
     instructions: string[],
     ingredients: { name: string; amount: string }[],
-    isGlobal: boolean = false
+    isGlobal: boolean = false,
+    imageUrl?: string
   ): Promise<Recipe> {
     const newRecipe: Recipe = {
       id: `rec-${Math.random().toString(36).substring(2, 9)}`,
@@ -853,11 +1076,55 @@ class MockDatabase implements IDatabase {
       is_global: isGlobal,
       is_active: true,
       is_favorite: false,
-      ingredients
+      ingredients,
+      image_url: imageUrl
     };
     this.recipes.push(newRecipe);
     this.saveData();
     return newRecipe;
+  }
+
+  async updateCustomRecipe(
+    recipeId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[],
+    imageUrl?: string | null
+  ): Promise<Recipe> {
+    const idx = this.recipes.findIndex(r => r.id === recipeId);
+    if (idx === -1) {
+      throw new Error('Recipe not found');
+    }
+
+    const recipe = this.recipes[idx];
+    const updated: Recipe = {
+      ...recipe,
+      title,
+      prep_time: prepTime,
+      difficulty,
+      instructions,
+      ingredients,
+    };
+
+    if (imageUrl !== undefined) {
+      updated.image_url = imageUrl || undefined;
+    }
+
+    this.recipes[idx] = updated;
+    this.saveData();
+    return updated;
+  }
+
+  async getAiUsageCount(userId: string): Promise<number> {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return this.aiUsageLogs.filter(log => log.userId === userId && log.usedAt.startsWith(todayStr)).length;
+  }
+
+  async logAiUsage(userId: string): Promise<void> {
+    this.aiUsageLogs.push({ userId, usedAt: new Date().toISOString() });
+    this.saveData();
   }
 
   // Admin Control Methods
@@ -1055,9 +1322,29 @@ class DualDatabase implements IDatabase {
     return db.updateIngredient(id, name, category, quantity, unit, expiryDate);
   }
 
-  async deleteIngredient(id: string): Promise<boolean> {
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
     const db = this.getActiveDbByItemId(id);
-    return db.deleteIngredient(id);
+    return db.deleteIngredient(id, action);
+  }
+
+  async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
+    const db = this.getActiveDb(userId);
+    return db.getExpiredIngredients(userId);
+  }
+
+  async addExpiredIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<ExpiredIngredient> {
+    const db = this.getActiveDb(userId);
+    return db.addExpiredIngredient(userId, name, category, quantity, unit, expiryDate);
+  }
+
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(id);
+    return db.deleteExpiredIngredient(id);
+  }
+
+  async clearAllExpiredIngredients(userId: string): Promise<boolean> {
+    const db = this.getActiveDb(userId);
+    return db.clearAllExpiredIngredients(userId);
   }
 
   // Recipes
@@ -1077,10 +1364,34 @@ class DualDatabase implements IDatabase {
     difficulty: string,
     instructions: string[],
     ingredients: { name: string; amount: string }[],
-    isGlobal: boolean = false
+    isGlobal: boolean = false,
+    imageUrl?: string
   ): Promise<Recipe> {
     const db = this.getActiveDb(userId);
-    return db.addCustomRecipe(userId, title, prepTime, difficulty, instructions, ingredients, isGlobal);
+    return db.addCustomRecipe(userId, title, prepTime, difficulty, instructions, ingredients, isGlobal, imageUrl);
+  }
+
+  async updateCustomRecipe(
+    recipeId: string,
+    title: string,
+    prepTime: string,
+    difficulty: string,
+    instructions: string[],
+    ingredients: { name: string; amount: string }[],
+    imageUrl?: string | null
+  ): Promise<Recipe> {
+    const db = this.getActiveDbByItemId(recipeId);
+    return db.updateCustomRecipe(recipeId, title, prepTime, difficulty, instructions, ingredients, imageUrl);
+  }
+
+  async getAiUsageCount(userId: string): Promise<number> {
+    const db = this.getActiveDb(userId);
+    return db.getAiUsageCount(userId);
+  }
+
+  async logAiUsage(userId: string): Promise<void> {
+    const db = this.getActiveDb(userId);
+    return db.logAiUsage(userId);
   }
 
   // Admin Controls

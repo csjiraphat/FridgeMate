@@ -17,6 +17,8 @@ export const CATEGORY_MAP: Record<string, { label: string; icon: string }> = {
   Fruits: { label: 'ผลไม้', icon: 'nutrition-outline' },
   Vegetables: { label: 'ผักสด', icon: 'leaf-outline' },
   Frozen: { label: 'แช่แข็ง', icon: 'snow-outline' },
+  Snacks: { label: 'ขนม/ของว่าง', icon: 'pizza-outline' },
+  Beverages: { label: 'เครื่องดื่ม', icon: 'wine-outline' },
   Pantry: { label: 'แห้ง/เครื่องปรุง', icon: 'archive-outline' },
 };
 

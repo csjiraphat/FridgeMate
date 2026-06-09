@@ -1,8 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { getDatabase, Recipe } from '../db';
+import multer from 'multer';
+import { uploadToSupabase, deleteFromSupabase } from '../utils/supabase';
 
 const router = Router();
 const db = getDatabase();
+const upload = multer({ storage: multer.memoryStorage() });
 
 // Helper function to normalize strings for robust ingredient matching
 function normalizeString(str: string): string {
@@ -150,16 +153,45 @@ async function isAdminUser(userId: string): Promise<boolean> {
 }
 
 // POST /api/recipes - Add a custom recipe
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', upload.single('image'), async (req: Request, res: Response) => {
   try {
     const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
-    const { title, prepTime, difficulty, instructions, ingredients } = req.body;
+    let { title, prepTime, difficulty, instructions, ingredients } = req.body;
+
+    // Support FormData string serialization for arrays
+    if (typeof instructions === 'string') {
+      try {
+        instructions = JSON.parse(instructions);
+      } catch (e) {
+        return res.status(400).json({ success: false, error: 'Invalid instructions JSON' });
+      }
+    }
+    if (typeof ingredients === 'string') {
+      try {
+        ingredients = JSON.parse(ingredients);
+      } catch (e) {
+        return res.status(400).json({ success: false, error: 'Invalid ingredients JSON' });
+      }
+    }
 
     if (!title || !instructions || !ingredients || !Array.isArray(instructions) || !Array.isArray(ingredients)) {
       return res.status(400).json({ 
         success: false, 
         error: 'Title, instructions (array), and ingredients (array of {name, amount}) are required' 
       });
+    }
+
+    // Upload image to Supabase if provided
+    let imageUrl: string | undefined = undefined;
+    if (req.file) {
+      try {
+        imageUrl = await uploadToSupabase(req.file.buffer, req.file.mimetype, req.file.originalname, userId, title);
+      } catch (uploadErr: any) {
+        console.error('[Recipe Image Upload Error]', uploadErr.message);
+        return res.status(500).json({ success: false, error: 'ไม่สามารถอัปโหลดรูปภาพไปยังที่เก็บข้อมูลได้: ' + uploadErr.message });
+      }
+    } else if (req.body.imageUrl) {
+      imageUrl = req.body.imageUrl;
     }
 
     // เช็คสิทธิ์เพื่อบันทึกเป็นสูตรอาหารสากล
@@ -172,7 +204,8 @@ router.post('/', async (req: Request, res: Response) => {
       difficulty || 'ง่าย',
       instructions,
       ingredients,
-      isGlobal
+      isGlobal,
+      imageUrl
     );
 
     if (newRecipe && isGlobal) {
@@ -224,28 +257,145 @@ router.put('/admin/:id/toggle', async (req: Request, res: Response) => {
   }
 });
 
-// DELETE /api/recipes/admin/:id - Delete recipe (Admin only)
-router.delete('/admin/:id', async (req: Request, res: Response) => {
+// PUT /api/recipes/:id - Update recipe (Admin or Owner only)
+router.put('/:id', upload.single('image'), async (req: Request, res: Response) => {
   try {
-    const adminId = req.query.adminId as string;
     const recipeId = req.params.id;
+    const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
+    let { title, prepTime, difficulty, instructions, ingredients, deleteImage } = req.body;
 
-    if (!await isAdminUser(adminId)) {
-      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ' });
+    // Support FormData string serialization for arrays
+    if (typeof instructions === 'string') {
+      try {
+        instructions = JSON.parse(instructions);
+      } catch (e) {
+        return res.status(400).json({ success: false, error: 'Invalid instructions JSON' });
+      }
+    }
+    if (typeof ingredients === 'string') {
+      try {
+        ingredients = JSON.parse(ingredients);
+      } catch (e) {
+        return res.status(400).json({ success: false, error: 'Invalid ingredients JSON' });
+      }
     }
 
-    const adminUser = await db.findUserById(adminId);
-    const allRecipes = await db.getRecipes(adminId);
+    if (!title || !instructions || !ingredients || !Array.isArray(instructions) || !Array.isArray(ingredients)) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Title, instructions (array), and ingredients (array of {name, amount}) are required' 
+      });
+    }
+
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const allRecipes = await db.getRecipes(userId);
     const targetRecipe = allRecipes.find(r => r.id === recipeId);
-    const recipeTitle = targetRecipe ? targetRecipe.title : 'ไม่ระบุชื่อ';
+    if (!targetRecipe) {
+      return res.status(404).json({ success: false, error: 'Recipe not found or access denied' });
+    }
+
+    const isAdmin = user.role === 'admin';
+    const isOwner = targetRecipe.created_by === userId;
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์ในการแก้ไขสูตรอาหารนี้' });
+    }
+
+    // Handle image updates
+    let newImageUrl: string | null | undefined = undefined;
+
+    if (req.file) {
+      // User uploaded a new image. Upload to Supabase and delete old image.
+      try {
+        newImageUrl = await uploadToSupabase(req.file.buffer, req.file.mimetype, req.file.originalname, userId, title);
+        if (targetRecipe.image_url) {
+          await deleteFromSupabase(targetRecipe.image_url);
+        }
+      } catch (uploadErr: any) {
+        console.error('[Recipe Image Update Error]', uploadErr.message);
+        return res.status(500).json({ success: false, error: 'ไม่สามารถอัปโหลดรูปภาพใหม่ได้: ' + uploadErr.message });
+      }
+    } else if (deleteImage === 'true' || deleteImage === true) {
+      // User explicitly cleared the image. Set to null and delete old image.
+      newImageUrl = null;
+      if (targetRecipe.image_url) {
+        await deleteFromSupabase(targetRecipe.image_url);
+      }
+    }
+
+    const updatedRecipe = await db.updateCustomRecipe(
+      recipeId,
+      title,
+      prepTime,
+      difficulty,
+      instructions,
+      ingredients,
+      newImageUrl
+    );
+
+    // Audit log for admin editing global/active recipe
+    if (isAdmin && targetRecipe.is_global) {
+      await db.addAuditLog(
+        user.email,
+        'EDIT_RECIPE',
+        `แก้ไขสูตรอาหารส่วนกลาง: ${title}`
+      );
+    }
+
+    res.json({ success: true, data: updatedRecipe });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// DELETE /api/recipes/:id - Delete recipe (Admin or Owner only)
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const userId = (req.query.userId || req.body.userId) as string;
+    const recipeId = req.params.id;
+
+    if (!userId) {
+      return res.status(400).json({ success: false, error: 'User ID is required' });
+    }
+
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const allRecipes = await db.getRecipes(userId);
+    const targetRecipe = allRecipes.find(r => r.id === recipeId);
+    if (!targetRecipe) {
+      return res.status(404).json({ success: false, error: 'Recipe not found or access denied' });
+    }
+
+    const isAdmin = user.role === 'admin';
+    const isOwner = targetRecipe.created_by === userId;
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ success: false, error: 'ไม่มีสิทธิ์ในการลบสูตรอาหารนี้' });
+    }
+
+    // Delete image from Supabase Storage if it exists
+    if (targetRecipe.image_url) {
+      try {
+        await deleteFromSupabase(targetRecipe.image_url);
+      } catch (err: any) {
+        console.error('[Recipe Image Delete Error]', err.message);
+      }
+    }
 
     const success = await db.deleteRecipe(recipeId);
 
-    if (success && adminUser) {
+    if (success && isAdmin && targetRecipe.is_global) {
       await db.addAuditLog(
-        adminUser.email,
+        user.email,
         'DELETE_RECIPE',
-        `ลบสูตรอาหารส่วนกลางอย่างถาวร: ${recipeTitle}`
+        `ลบสูตรอาหารส่วนกลางอย่างถาวร: ${targetRecipe.title}`
       );
     }
 
@@ -255,5 +405,224 @@ router.delete('/admin/:id', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/recipes/quick-recommend - Recommended recipes based on near-expiry items
+router.get('/quick-recommend', async (req: Request, res: Response) => {
+  try {
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
+    
+    // 1. Get all recipes & current user ingredients
+    const [recipes, fridgeItems] = await Promise.all([
+      db.getRecipes(userId),
+      db.getIngredients(userId)
+    ]);
+
+    // 2. Identify near-expiry items (days_left <= 3)
+    const nearExpiryItems = fridgeItems.filter(
+      (item) => item.days_left !== undefined && item.days_left <= 3
+    );
+
+    if (nearExpiryItems.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+
+    // 3. For each recipe, calculate near-expiry match count
+    const recommended = recipes.map((recipe) => {
+      const recipeIngredients = recipe.ingredients || [];
+      if (recipeIngredients.length === 0) {
+        return { ...recipe, nearExpiryMatchCount: 0, matchPercentage: 0, matchedIngredients: [], missingIngredients: [] };
+      }
+
+      const matched: string[] = [];
+      const missing: string[] = [];
+      let nearExpiryMatchCount = 0;
+
+      recipeIngredients.forEach((recipeIng) => {
+        // Find if this ingredient is matched in the fridge
+        const matchedFridgeItem = fridgeItems.find((fridgeIng) => 
+          isIngredientMatch(recipeIng.name, fridgeIng.name)
+        );
+
+        if (matchedFridgeItem) {
+          matched.push(recipeIng.name);
+          // Check if this matched item is in the near-expiry list
+          const isNearExpiry = nearExpiryItems.some(item => item.id === matchedFridgeItem.id);
+          if (isNearExpiry) {
+            nearExpiryMatchCount++;
+          }
+        } else {
+          missing.push(recipeIng.name);
+        }
+      });
+
+      const matchPercentage = Math.round((matched.length / recipeIngredients.length) * 100);
+
+      return {
+        ...recipe,
+        nearExpiryMatchCount,
+        matchPercentage,
+        matchedIngredients: matched,
+        missingIngredients: missing
+      };
+    });
+
+    // 4. Filter: only recipes that match at least one near-expiry ingredient
+    const filtered = recommended.filter(r => r.nearExpiryMatchCount > 0);
+
+    // 5. Sort: 1st by nearExpiryMatchCount (descending), 2nd by matchPercentage (descending)
+    const sorted = filtered.sort((a, b) => {
+      if (b.nearExpiryMatchCount !== a.nearExpiryMatchCount) {
+        return b.nearExpiryMatchCount - a.nearExpiryMatchCount;
+      }
+      return b.matchPercentage - a.matchPercentage;
+    });
+
+    res.json({ success: true, data: sorted });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Helper function to call Gemini API with retry
+async function callGemini(prompt: string, apiKey: string, model: string = 'gemini-2.5-flash', retries = 3, delay = 500): Promise<any> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
+        }
+      );
+
+      if (response.status === 429 || response.status === 503) {
+        if (i === retries - 1) throw new Error(`Gemini status ${response.status}`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        delay *= 2;
+        continue;
+      }
+
+      if (!response.ok) throw new Error(`Gemini error: ${response.status}`);
+      return await response.json();
+    } catch (err: any) {
+      if (i === retries - 1) throw err;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      delay *= 2;
+    }
+  }
+}
+
+// POST /api/recipes/ai-quick-recommend - Generate a custom recipe using expiring items using Gemini AI
+router.post('/ai-quick-recommend', async (req: Request, res: Response) => {
+  const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
+  const { ingredientNames } = req.body;
+
+  if (!userId || userId === 'guest') {
+    return res.status(401).json({ success: false, error: 'ขออภัย เฉพาะสมาชิกเท่านั้นที่สามารถใช้งานระบบปรุงเมนูด่วนด้วย AI Chef ได้' });
+  }
+
+  if (!ingredientNames || !Array.isArray(ingredientNames) || ingredientNames.length === 0) {
+    return res.status(400).json({ success: false, error: 'ต้องระบุรายการวัตถุดิบใกล้หมดอายุอย่างน้อย 1 รายการ' });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.status(400).json({ 
+      success: false, 
+      error: 'ขออภัย ระบบไม่สามารถเชื่อมต่อ AI ได้เนื่องจากไม่ได้กำหนด API Key (GEMINI_API_KEY is not configured)' 
+    });
+  }
+
+  try {
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'ไม่พบบัญชีผู้ใช้งานในระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้ง' });
+    }
+    if (user.is_banned) {
+      return res.status(403).json({ success: false, error: 'บัญชีผู้ใช้งานของคุณถูกระงับการใช้งานชั่วคราว' });
+    }
+
+    // Check daily AI usage quota (Limit: 5 requests per day)
+    const DAILY_AI_LIMIT = 5;
+    const todayUsage = await db.getAiUsageCount(userId);
+    if (todayUsage >= DAILY_AI_LIMIT) {
+      // Log suspicious request attempt to audit logs
+      await db.addAuditLog(
+        'system@fridgemate.com',
+        'SUSPICIOUS_AI_USAGE',
+        `ผู้ใช้งาน ${user.name} (${user.email}) พยายามกดปรุงเมนูด่วนด้วย AI เกินโควตาจำกัดประจำวัน (โควตา 5 ครั้ง/วัน, พยายามเข้าใช้งานครั้งที่ ${todayUsage + 1})`
+      );
+
+      return res.status(429).json({
+        success: false,
+        error: `คุณใช้งานโควตา AI Chef ครบ ${DAILY_AI_LIMIT} ครั้งต่อวันแล้ว เพื่อป้องกันการส่งคำขอมากเกินไป กรุณากลับมาใช้อีกครั้งในวันพรุ่งนี้`
+      });
+    }
+    const prompt = `You are an expert chef specializing in Thai home cooking. The user has these ingredients that are close to expiring: ${ingredientNames.join(', ')}.
+Draft a delicious, realistic, and easy-to-cook Thai recipe that uses as many of these ingredients as possible. 
+You can add common household kitchen seasonings (like garlic, soy sauce, sugar, salt, pepper, oil, chili) to make the dish taste complete, but do not add other complex main ingredients unless they are absolutely standard for the dish (e.g. egg for stir frying).
+Make sure it is safe to eat and uses realistic cooking times.
+You MUST respond ONLY with a raw JSON object matching this TypeScript structure:
+{
+  "title": "ชื่อสูตรอาหารด่วนภาษาไทย (e.g. ผัดหมูสับใส่บล็อคโคลี่)",
+  "prep_time": "เวลาเตรียมและปรุงอาหารเสร็จ (e.g. 15 นาที)",
+  "difficulty": "ง่าย" | "ปานกลาง" | "ยาก",
+  "ingredients": [
+    { "name": "ชื่อวัตถุดิบ", "amount": "สัดส่วนที่ระบุหน่วย เช่น 150 กรัม, 2 ช้อนโต๊ะ" }
+  ],
+  "instructions": [
+    "ขั้นตอนที่ 1...",
+    "ขั้นตอนที่ 2..."
+  ]
+}
+Do not wrap the JSON output in markdown block formatting like \`\`\`json. Return only the raw JSON.`;
+
+    let json;
+    let text;
+    try {
+      json = await callGemini(prompt, apiKey, 'gemini-2.5-flash');
+      text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    } catch (e) {
+      json = await callGemini(prompt, apiKey, 'gemini-flash-latest');
+      text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    }
+
+    if (!text) throw new Error('Empty response from AI Studio');
+
+    let cleanedText = text.trim();
+    if (cleanedText.startsWith('```')) {
+      cleanedText = cleanedText.replace(/^```(json)?/, '').replace(/```$/, '').trim();
+    }
+
+    const parsedRecipe = JSON.parse(cleanedText);
+    const title = parsedRecipe.title || 'เมนูด่วนตามใจฉัน';
+    const prepTime = parsedRecipe.prep_time || '15 นาที';
+    const difficulty = parsedRecipe.difficulty || 'ง่าย';
+    const instructions = parsedRecipe.instructions || ['ปรุงสุกตามชอบ'];
+    const ingredients = parsedRecipe.ingredients || [];
+
+    // Save recipe as a user custom recipe so it is persistent!
+    const newRecipe = await db.addCustomRecipe(
+      userId,
+      title,
+      prepTime,
+      difficulty,
+      instructions,
+      ingredients,
+      false // is_global = false (personal recipe)
+    );
+
+    // Log AI quota consumption ONLY after successful generation and saving
+    await db.logAiUsage(userId);
+
+    res.status(201).json({ success: true, data: newRecipe });
+  } catch (error: any) {
+    console.error('[AI Recipe Generator Error]', error.message);
+    res.status(500).json({ success: false, error: 'เกิดข้อผิดพลาดในการสร้างสูตรอาหารด้วย AI: ' + error.message });
+  }
+});
 
 export default router;

@@ -51,6 +51,26 @@ const EXACT_MATCHES: Record<string, ParsedIngredient> = {
   'เนยจืด': { category: 'Dairy', unit: 'ก้อน', expiryDays: 30 },
   'ชีส': { category: 'Dairy', unit: 'แพ็ค', expiryDays: 21 },
   'ไข่ไก่': { category: 'Dairy', unit: 'ฟอง', expiryDays: 14 },
+  'เลย์': { category: 'Snacks', unit: 'ซอง', expiryDays: 30 },
+  'ฮานามิ': { category: 'Snacks', unit: 'ซอง', expiryDays: 30 },
+  'ป๊อกกี้': { category: 'Snacks', unit: 'กล่อง', expiryDays: 45 },
+  'โอริโอ้': { category: 'Snacks', unit: 'ซอง', expiryDays: 45 },
+  'โคลอน': { category: 'Snacks', unit: 'กล่อง', expiryDays: 45 },
+  'เบนโตะ': { category: 'Snacks', unit: 'ซอง', expiryDays: 30 },
+  'ทาโร่': { category: 'Snacks', unit: 'ซอง', expiryDays: 30 },
+  'ยาคูลท์': { category: 'Beverages', unit: 'ขวด', expiryDays: 10 },
+  'ดัชมิลล์': { category: 'Dairy', unit: 'กล่อง', expiryDays: 12 },
+  'ดีดโด้': { category: 'Beverages', unit: 'ขวด', expiryDays: 60 },
+  'โค้ก': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 90 },
+  'เป๊ปซี่': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 90 },
+  'สไปรท์': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 90 },
+  'แฟนต้า': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 90 },
+  'น้ำเปล่า': { category: 'Beverages', unit: 'ขวด', expiryDays: 180 },
+  'น้ำดื่ม': { category: 'Beverages', unit: 'ขวด', expiryDays: 180 },
+  'เนสกาแฟ': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 60 },
+  'เบอร์ดี้': { category: 'Beverages', unit: 'กระป๋อง', expiryDays: 60 },
+  'กระทิงแดง': { category: 'Beverages', unit: 'ขวด', expiryDays: 120 },
+  'สปอนเซอร์': { category: 'Beverages', unit: 'ขวด', expiryDays: 90 },
 };
 
 const RULES = [
@@ -61,10 +81,16 @@ const RULES = [
     unit: 'แพ็ค',
   },
   {
-    category: 'Pantry',
-    keywords: ['แห้ง', 'อบแห้ง', 'แดดเดียว', 'กระป๋อง', 'ดอง', 'เจียว', 'ป่น', 'ตากแห้ง'],
+    category: 'Snacks',
+    keywords: ['ขนม', 'คุ้กกี้', 'คุกกี้', 'บิสกิต', 'มันฝรั่ง', 'ช็อกโกแลต', 'ช็อคโกแลต', 'เยลลี่', 'เจลลี่', 'ลูกอม', 'หมากฝรั่ง', 'ทาร์ต', 'พาย', 'เวเฟอร์', 'ถั่วทอด', 'แครกเกอร์', 'snack', 'chip', 'cookie', 'biscuit', 'candy', 'chocolate'],
+    expiryDays: 30,
+    unit: 'ซอง',
+  },
+  {
+    category: 'Beverages',
+    keywords: ['น้ำเปล่า', 'น้ำดื่ม', 'น้ำแร่', 'น้ำอัดลม', 'โซดา', 'โคล่า', 'น้ำหวาน', 'ชาเขียว', 'ชานม', 'กาแฟ', 'ชา', 'เบียร์', 'ไวน์', 'เหล้า', 'แอลกอฮอล์', 'น้ำเก๊กฮวย', 'น้ำมะพร้าว', 'น้ำผลไม้', 'น้ำส้ม', 'soda', 'coke', 'pepsi', 'juice', 'water', 'tea', 'coffee', 'beer', 'wine', 'drink', 'beverage'],
     expiryDays: 90,
-    unit: 'ถุง',
+    unit: 'ขวด',
   },
   {
     category: 'Vegetables',
@@ -93,7 +119,7 @@ const RULES = [
   },
   {
     category: 'Dairy',
-    keywords: ['นม', 'เนย', 'ชีส', 'ไข่', 'โยเกิร์ต', 'เต้าหู้', 'ครีม'],
+    keywords: ['นม', 'เนย', 'ชีส', 'ไข่', 'โยเกิร์ต', 'เต้าหู้', 'ครีม', 'milk', 'cheese', 'yogurt', 'butter'],
     expiryDays: 10,
     unit: 'ชิ้น',
   },
@@ -107,7 +133,8 @@ const RULES = [
     category: 'Pantry',
     keywords: [
       'ข้าว', 'บะหมี่', 'มาม่า', 'วุ้นเส้น', 'พริกไทย', 'น้ำปลา', 'ซีอิ๊ว', 'ซอส', 
-      'เกลือ', 'น้ำตาล', 'กะปิ', 'น้ำมัน', 'คนอร์', 'รสดี', 'ผงชูรส', 'แป้ง'
+      'เกลือ', 'น้ำตาล', 'กะปิ', 'น้ำมัน', 'คนอร์', 'รสดี', 'ผงชูรส', 'แป้ง',
+      'แห้ง', 'อบแห้ง', 'แดดเดียว', 'กระป๋อง', 'ดอง', 'เจียว', 'ป่น', 'ตากแห้ง'
     ],
     expiryDays: 180,
     unit: 'ขวด',
@@ -121,25 +148,24 @@ export const parseFallback = (name: string): ParsedIngredient => {
     return { category: 'Pantry', unit: 'ชิ้น', expiryDays: 5 };
   }
 
+  // 1. Try Exact Matches first
   for (const [key, value] of Object.entries(EXACT_MATCHES)) {
     if (normalized === key || normalized.startsWith(key + ' ') || normalized.startsWith(key + 'สด') || normalized.endsWith(' ' + key)) {
       return { ...value };
     }
   }
 
-  if (RULES[0].keywords.some(kw => normalized.includes(kw))) {
-    return { category: 'Frozen', unit: 'แพ็ค', expiryDays: 90 };
-  }
-
-  if (RULES[1].keywords.some(kw => normalized.includes(kw))) {
-    return { category: 'Pantry', unit: 'ถุง', expiryDays: 90 };
-  }
-
-  for (const rule of RULES.slice(2)) {
+  // 2. Iterate through RULES in order of definition
+  for (const rule of RULES) {
     if (rule.keywords.some(kw => normalized.includes(kw))) {
-      return { category: rule.category, unit: rule.unit, expiryDays: rule.expiryDays };
+      return { 
+        category: rule.category, 
+        unit: rule.unit, 
+        expiryDays: rule.expiryDays 
+      };
     }
   }
 
+  // 3. Ultimate Fallback
   return { category: 'Pantry', unit: 'ชิ้น', expiryDays: 7 };
 };

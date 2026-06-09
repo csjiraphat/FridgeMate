@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, Modal, Pressable, TextInput, ScrollView } from 'react-native';
+import { StyleSheet, View, Text, Modal, Pressable, TextInput, ScrollView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ColorTheme } from '@/constants/Colors';
+import * as ImagePicker from 'expo-image-picker';
+import { Image } from 'expo-image';
 
 interface AddRecipeModalProps {
   visible: boolean;
   onClose: () => void;
   onSave: (data: {
+    recipeId?: string;
     title: string;
     prepTime: string;
     difficulty: string;
     instructions: string[];
     ingredients: { name: string; amount: string }[];
+    imageUri?: string;
+    deleteImage?: boolean;
   }) => Promise<void>;
   colors: ColorTheme;
   isAdmin: boolean;
+  recipeToEdit?: any; // Use Recipe type or any
 }
 
 export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
@@ -23,6 +29,7 @@ export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
   onSave,
   colors,
   isAdmin,
+  recipeToEdit = null,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newPrepTime, setNewPrepTime] = useState('15 นาที');
@@ -31,6 +38,49 @@ export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
     { name: '', amount: '' }
   ]);
   const [newSteps, setNewSteps] = useState<string[]>(['']);
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [originalImageUrl, setOriginalImageUrl] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (visible) {
+      if (recipeToEdit) {
+        setNewTitle(recipeToEdit.title);
+        setNewPrepTime(recipeToEdit.prep_time);
+        setNewDifficulty(recipeToEdit.difficulty);
+        setNewIngredients(recipeToEdit.ingredients && recipeToEdit.ingredients.length > 0 ? recipeToEdit.ingredients.map((i: any) => ({ name: i.name, amount: i.amount })) : [{ name: '', amount: '' }]);
+        setNewSteps(recipeToEdit.instructions && recipeToEdit.instructions.length > 0 ? [...recipeToEdit.instructions] : ['']);
+        setImageUri(recipeToEdit.image_url || null);
+        setOriginalImageUrl(recipeToEdit.image_url || null);
+      } else {
+        setNewTitle('');
+        setNewPrepTime('15 นาที');
+        setNewDifficulty('ง่าย');
+        setNewIngredients([{ name: '', amount: '' }]);
+        setNewSteps(['']);
+        setImageUri(null);
+        setOriginalImageUrl(null);
+      }
+    }
+  }, [visible, recipeToEdit]);
+
+  const handlePickImage = async () => {
+    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permissionResult.granted) {
+      Alert.alert("จำเป็นต้องใช้สิทธิ์", "ต้องการสิทธิ์การเข้าถึงคลังภาพเพื่อเลือกรูปภาพประกอบสูตรอาหาร");
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.8,
+    });
+
+    if (!result.canceled && result.assets && result.assets.length > 0) {
+      setImageUri(result.assets[0].uri);
+    }
+  };
 
   const handleAddIngredientRow = () => {
     setNewIngredients([...newIngredients, { name: '', amount: '' }]);
@@ -68,11 +118,14 @@ export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
 
     try {
       await onSave({
+        recipeId: recipeToEdit?.id || undefined,
         title: newTitle,
         prepTime: newPrepTime,
         difficulty: newDifficulty,
         instructions: stepsToSave,
         ingredients: ingredientsToSave,
+        imageUri: imageUri || undefined,
+        deleteImage: originalImageUrl ? !imageUri : undefined,
       });
 
       // Clear Form and Close
@@ -81,6 +134,8 @@ export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
       setNewDifficulty('ง่าย');
       setNewIngredients([{ name: '', amount: '' }]);
       setNewSteps(['']);
+      setImageUri(null);
+      setOriginalImageUrl(null);
       onClose();
     } catch (e) {
       console.error(e);
@@ -106,6 +161,32 @@ export const AddRecipeModal: React.FC<AddRecipeModalProps> = ({
           </View>
 
           <ScrollView style={styles.scrollContainer}>
+            {/* Image Picker Section */}
+            <View style={styles.imagePickerContainer}>
+              <Text style={[styles.formLabel, { color: colors.text }]}>รูปภาพอาหาร (ไม่บังคับ)</Text>
+              {imageUri ? (
+                <View style={styles.imagePreviewContainer}>
+                  <Image source={{ uri: imageUri }} style={styles.imagePreview} contentFit="cover" />
+                  <Pressable
+                    style={[styles.removeImageBtn, { backgroundColor: colors.notification }]}
+                    onPress={() => setImageUri(null)}
+                  >
+                    <Ionicons name="trash-outline" size={16} color="#FFF" />
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  style={[styles.imagePlaceholder, { borderColor: colors.border, backgroundColor: colors.cardBackground }]}
+                  onPress={handlePickImage}
+                >
+                  <Ionicons name="camera-outline" size={28} color={colors.textMuted} />
+                  <Text style={[styles.imagePlaceholderText, { color: colors.textMuted }]}>
+                    กดเพื่อเลือกรูปภาพอาหารประกอบสูตร
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
             {/* Form Input fields */}
             <View style={styles.formGroup}>
               <Text style={[styles.formLabel, { color: colors.text }]}>ชื่อเมนูอาหาร</Text>
@@ -330,5 +411,48 @@ const styles = StyleSheet.create({
   },
   bottomSpacer: {
     height: 50,
+  },
+  imagePickerContainer: {
+    marginBottom: 16,
+    gap: 8,
+  },
+  imagePlaceholder: {
+    height: 140,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: '#EBE7DF',
+    borderStyle: 'dashed',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  imagePlaceholderText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  imagePreviewContainer: {
+    position: 'relative',
+    height: 180,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  imagePreview: {
+    width: '100%',
+    height: '100%',
+  },
+  removeImageBtn: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
 });

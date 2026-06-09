@@ -44,8 +44,18 @@ const CATEGORY_RULES = [
     expiryDays: 90,
   },
   {
+    category: 'Snacks',
+    keywords: ['snack', 'chip', 'cookie', 'biscuit', 'candy', 'chocolate', 'jelly', 'bakery', 'bread', 'dessert', 'ขนม', 'คุกกี้', 'บิสกิต', 'ลูกอม', 'ช็อกโกแลต', 'เจลลี่', 'เบเกอรี่', 'ขนมปัง', 'ของหวาน', 'มันฝรั่งแผ่น'],
+    expiryDays: 30,
+  },
+  {
+    category: 'Beverages',
+    keywords: ['beverage', 'drink', 'soda', 'juice', 'water', 'tea', 'coffee', 'milk tea', 'beer', 'wine', 'coke', 'pepsi', 'เครื่องดื่ม', 'น้ำอัดลม', 'น้ำผลไม้', 'น้ำดื่ม', 'ชา', 'กาแฟ', 'เบียร์', 'ไวน์', 'น้ำโซดา', 'ชานม', 'น้ำส้ม', 'น้ำเก๊กฮวย'],
+    expiryDays: 60,
+  },
+  {
     category: 'Pantry',
-    keywords: ['canned', 'condiment', 'sauce', 'rice', 'pasta', 'snack', 'sugar', 'salt', 'oil', 'beverage', 'soda', 'juice', 'water', 'tea', 'coffee', 'bread', 'bakery', 'เครื่องปรุง', 'ซอส', 'ข้าว', 'เส้น', 'ขนม', 'น้ำตาล', 'เกลือ', 'น้ำมัน', 'เครื่องดื่ม', 'น้ำอัดลม', 'น้ำผลไม้', 'น้ำดื่ม', 'ชา', 'กาแฟ', 'ขนมปัง'],
+    keywords: ['canned', 'condiment', 'sauce', 'rice', 'pasta', 'sugar', 'salt', 'oil', 'flour', 'เครื่องปรุง', 'ซอส', 'ข้าว', 'เส้น', 'น้ำตาล', 'เกลือ', 'น้ำมัน', 'กะปิ', 'ปลาร้า', 'ซีอิ๊ว', 'น้ำปลา', 'พริกแกง'],
     expiryDays: 180,
   },
 ];
