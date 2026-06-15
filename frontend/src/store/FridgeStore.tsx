@@ -10,7 +10,7 @@ interface FridgeContextType {
   error: string | null;
   sharedDictionary: Record<string, { category: string; unit: string; expiryDays: number }>;
   isOffline: boolean;
-  refreshData: () => Promise<void>;
+  refreshData: (overrideUser?: User | null) => Promise<void>;
   addIngredient: (data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }) => Promise<void>;
   updateIngredient: (id: string, data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }) => Promise<void>;
   deleteIngredient: (id: string) => Promise<void>;
@@ -121,13 +121,14 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   // Load all ingredients and recipes using the active userId ('guest' or authenticated UUID)
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (overrideUser?: User | null) => {
     // Only show spinner on first boot with no cache
     if (ingredients.length === 0 && recipes.length === 0) {
       setIsLoading(true);
     }
     setError(null);
-    const activeUserId = user ? user.id : 'guest';
+    const currentUser = overrideUser !== undefined ? overrideUser : user;
+    const activeUserId = currentUser ? currentUser.id : 'guest';
     try {
       const [ings, recs, dict, status, expired] = await Promise.all([
         api.getIngredients(activeUserId),
@@ -186,8 +187,43 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       setError(null);
       const loggedUser = await api.login({ email, password });
+
+      // Gather guest items for sync
+      const guestIngs = ingredients.filter(i => i.user_id === 'guest' || !i.user_id);
+      const guestRecs = recipes.filter(r => !r.is_global && (r.created_by === 'guest' || !r.created_by));
+
+      if (guestIngs.length > 0 || guestRecs.length > 0) {
+        try {
+          await api.syncData(loggedUser.id, {
+            ingredients: guestIngs.map(i => ({
+              name: i.name,
+              category: i.category,
+              quantity: i.quantity,
+              unit: i.unit,
+              expiryDate: i.expiry_date.split('T')[0]
+            })),
+            recipes: guestRecs.map(r => ({
+              title: r.title,
+              prepTime: r.prep_time,
+              difficulty: r.difficulty,
+              instructions: r.instructions,
+              ingredients: r.ingredients || []
+            }))
+          });
+
+          await Promise.all([
+            AsyncStorage.removeItem('cached_ingredients_guest'),
+            AsyncStorage.removeItem('cached_recipes_guest'),
+            AsyncStorage.removeItem('cached_expired_guest')
+          ]);
+        } catch (syncErr) {
+          console.warn('[Sync] Failed to sync guest data:', syncErr);
+        }
+      }
+
       setUser(loggedUser);
       await AsyncStorage.setItem('cached_user', JSON.stringify(loggedUser));
+      await refreshData(loggedUser);
     } catch (err: any) {
       setError(err.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
       throw err;
@@ -198,8 +234,43 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       setError(null);
       const registeredUser = await api.register({ email, password, name });
+
+      // Gather guest items for sync
+      const guestIngs = ingredients.filter(i => i.user_id === 'guest' || !i.user_id);
+      const guestRecs = recipes.filter(r => !r.is_global && (r.created_by === 'guest' || !r.created_by));
+
+      if (guestIngs.length > 0 || guestRecs.length > 0) {
+        try {
+          await api.syncData(registeredUser.id, {
+            ingredients: guestIngs.map(i => ({
+              name: i.name,
+              category: i.category,
+              quantity: i.quantity,
+              unit: i.unit,
+              expiryDate: i.expiry_date.split('T')[0]
+            })),
+            recipes: guestRecs.map(r => ({
+              title: r.title,
+              prepTime: r.prep_time,
+              difficulty: r.difficulty,
+              instructions: r.instructions,
+              ingredients: r.ingredients || []
+            }))
+          });
+
+          await Promise.all([
+            AsyncStorage.removeItem('cached_ingredients_guest'),
+            AsyncStorage.removeItem('cached_recipes_guest'),
+            AsyncStorage.removeItem('cached_expired_guest')
+          ]);
+        } catch (syncErr) {
+          console.warn('[Sync] Failed to sync guest data:', syncErr);
+        }
+      }
+
       setUser(registeredUser);
       await AsyncStorage.setItem('cached_user', JSON.stringify(registeredUser));
+      await refreshData(registeredUser);
     } catch (err: any) {
       setError(err.message || 'ไม่สามารถสมัครสมาชิกได้');
       throw err;
@@ -209,6 +280,7 @@ export const FridgeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const logoutUser = () => {
     setUser(null);
     AsyncStorage.removeItem('cached_user').catch(() => null);
+    refreshData(null);
   };
 
   const updateProfileUser = async (email: string, name: string) => {

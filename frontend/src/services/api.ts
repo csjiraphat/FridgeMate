@@ -137,6 +137,19 @@ export const api = {
     if (!json.success) throw new Error(json.error);
   },
 
+  async syncData(userId: string, data: {
+    ingredients: { name: string; category: string; quantity: number; unit: string; expiryDate: string }[];
+    recipes: { title: string; prepTime: string; difficulty: string; instructions: string[]; ingredients: { name: string; amount: string }[] }[];
+  }): Promise<void> {
+    const res = await fetch(`${BASE_URL}/auth/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, ...data })
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+  },
+
   // Ingredients Endpoints
   async getIngredients(userId: string): Promise<Ingredient[]> {
     const res = await fetch(`${BASE_URL}/ingredients?userId=${userId}`);

@@ -460,5 +460,58 @@ router.get('/admin/audit-logs', async (req: Request, res: Response) => {
   }
 });
 
+// POST /api/auth/sync - Sync local guest data (ingredients and recipes) to the member's account
+router.post('/sync', async (req: Request, res: Response) => {
+  try {
+    const { userId, ingredients, recipes } = req.body;
+
+    if (!userId) {
+      return res.status(400).json({ success: false, error: 'ต้องระบุ User ID สำหรับการซิงค์ข้อมูล' });
+    }
+
+    // Check if the user exists
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'ไม่พบข้อมูลผู้ใช้ในระบบ' });
+    }
+
+    // 1. Sync ingredients
+    if (ingredients && Array.isArray(ingredients)) {
+      for (const ing of ingredients) {
+        await db.addIngredient(
+          userId,
+          ing.name,
+          ing.category,
+          parseFloat(ing.quantity) || 1,
+          ing.unit || 'ชิ้น',
+          ing.expiryDate
+        );
+      }
+    }
+
+    // 2. Sync custom recipes
+    if (recipes && Array.isArray(recipes)) {
+      for (const rec of recipes) {
+        await db.addCustomRecipe(
+          userId,
+          rec.title,
+          rec.prepTime || '15 mins',
+          rec.difficulty || 'ง่าย',
+          rec.instructions || [],
+          rec.ingredients || [],
+          false // isGlobal = false
+        );
+      }
+    }
+
+    // 3. Clear guest data from Mock Database
+    await db.clearGuestData();
+
+    res.json({ success: true, message: 'ซิงค์ข้อมูลจากอุปกรณ์เรียบร้อยแล้ว' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 export default router;
 

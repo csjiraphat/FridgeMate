@@ -175,7 +175,9 @@ export interface IDatabase {
   addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], isGlobal?: boolean, imageUrl?: string): Promise<Recipe>;
   updateCustomRecipe(recipeId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], imageUrl?: string | null): Promise<Recipe>;
   getAiUsageCount(userId: string): Promise<number>;
-  logAiUsage(userId: string): Promise<void>;
+  getAiUsageCountByIpHash(ipHash: string): Promise<number>;
+  logAiUsage(userId: string, ipHash?: string): Promise<void>;
+  clearGuestData(): Promise<void>;
 
   // Admin Controls Methods
   getAllUsers(): Promise<User[]>;
@@ -572,9 +574,17 @@ class PostgresDatabase implements IDatabase {
       CREATE TABLE IF NOT EXISTS ai_usage_logs (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        ip_hash VARCHAR(64),
         used_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    try {
+      await this.pool.query(`
+        ALTER TABLE ai_usage_logs ADD COLUMN IF NOT EXISTS ip_hash VARCHAR(64);
+      `);
+    } catch (err: any) {
+      console.error('[Database] Failed to alter ai_usage_logs table to add ip_hash:', err.message);
+    }
     console.log('[Database] Checked/created ai_usage_logs table successfully');
   }
 
@@ -586,11 +596,23 @@ class PostgresDatabase implements IDatabase {
     return res.rows[0]?.count || 0;
   }
 
-  async logAiUsage(userId: string): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO ai_usage_logs (user_id) VALUES ($1)`,
-      [userId]
+  async getAiUsageCountByIpHash(ipHash: string): Promise<number> {
+    const res = await this.pool.query(
+      `SELECT COUNT(*)::integer as count FROM ai_usage_logs WHERE ip_hash = $1 AND used_at >= CURRENT_DATE`,
+      [ipHash]
     );
+    return res.rows[0]?.count || 0;
+  }
+
+  async logAiUsage(userId: string, ipHash?: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ai_usage_logs (user_id, ip_hash) VALUES ($1, $2)`,
+      [userId, ipHash || null]
+    );
+  }
+
+  async clearGuestData(): Promise<void> {
+    // Guest data exists in MockDatabase, so this is a no-op for Postgres database.
   }
 
   // Admin Controls Methods
@@ -705,7 +727,7 @@ class MockDatabase implements IDatabase {
   private auditLogs: AuditLog[] = [];
   private mockClassifications: Record<string, any> = {};
   private expiredIngredients: ExpiredIngredient[] = [];
-  private aiUsageLogs: { userId: string; usedAt: string }[] = [];
+  private aiUsageLogs: { userId: string; usedAt: string; ipHash?: string }[] = [];
   private dbPath: string;
 
   constructor() {
@@ -1122,8 +1144,19 @@ class MockDatabase implements IDatabase {
     return this.aiUsageLogs.filter(log => log.userId === userId && log.usedAt.startsWith(todayStr)).length;
   }
 
-  async logAiUsage(userId: string): Promise<void> {
-    this.aiUsageLogs.push({ userId, usedAt: new Date().toISOString() });
+  async getAiUsageCountByIpHash(ipHash: string): Promise<number> {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return this.aiUsageLogs.filter(log => log.ipHash === ipHash && log.usedAt.startsWith(todayStr)).length;
+  }
+
+  async logAiUsage(userId: string, ipHash?: string): Promise<void> {
+    this.aiUsageLogs.push({ userId, usedAt: new Date().toISOString(), ipHash });
+    this.saveData();
+  }
+
+  async clearGuestData(): Promise<void> {
+    this.ingredients = this.ingredients.filter(ing => ing.user_id !== 'guest');
+    this.recipes = this.recipes.filter(rec => rec.created_by !== 'guest');
     this.saveData();
   }
 
@@ -1389,9 +1422,19 @@ class DualDatabase implements IDatabase {
     return db.getAiUsageCount(userId);
   }
 
-  async logAiUsage(userId: string): Promise<void> {
+  async getAiUsageCountByIpHash(ipHash: string): Promise<number> {
+    // Check in the database active for user. If Postgres is connected, we check there. Otherwise mock.
+    // However, IP limits block guest and registered users on the same backend, so checking Postgres if available is correct.
+    return (this.pgDb || this.mockDb).getAiUsageCountByIpHash(ipHash);
+  }
+
+  async logAiUsage(userId: string, ipHash?: string): Promise<void> {
     const db = this.getActiveDb(userId);
-    return db.logAiUsage(userId);
+    return db.logAiUsage(userId, ipHash);
+  }
+
+  async clearGuestData(): Promise<void> {
+    await this.mockDb.clearGuestData();
   }
 
   // Admin Controls

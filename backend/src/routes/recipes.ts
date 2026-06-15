@@ -2,6 +2,19 @@ import { Router, Request, Response } from 'express';
 import { getDatabase, Recipe } from '../db';
 import multer from 'multer';
 import { uploadToSupabase, deleteFromSupabase } from '../utils/supabase';
+import crypto from 'crypto';
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const ip = typeof forwarded === 'string' ? forwarded.split(',')[0] : req.socket.remoteAddress || '';
+  if (ip === '::1') return '127.0.0.1';
+  if (ip.startsWith('::ffff:')) return ip.substring(7);
+  return ip.trim();
+}
+
+function computeIpHash(ip: string): string {
+  return crypto.createHash('sha256').update(ip).digest('hex');
+}
 
 const router = Router();
 const db = getDatabase();
@@ -547,6 +560,25 @@ router.post('/ai-quick-recommend', async (req: Request, res: Response) => {
 
     // Check daily AI usage quota (Limit: 5 requests per day)
     const DAILY_AI_LIMIT = 5;
+    const ipAddress = getClientIp(req);
+    const ipHash = computeIpHash(ipAddress);
+
+    // 1. Check limit by IP Hash (prevent switching accounts)
+    const todayUsageByIp = await db.getAiUsageCountByIpHash(ipHash);
+    if (todayUsageByIp >= DAILY_AI_LIMIT) {
+      await db.addAuditLog(
+        'system@fridgemate.com',
+        'SUSPICIOUS_AI_USAGE_IP',
+        `ตรวจพบพฤติกรรมสับเปลี่ยนบัญชีเพื่อหลีกเลี่ยงลิมิต: IP Hash ${ipHash.substring(0, 10)}... พยายามใช้ AI Chef เกินโควตาจำกัดประจำวัน (โควตา 5 ครั้ง/วัน, ปัจจุบันใช้งานแล้ว ${todayUsageByIp} ครั้ง)`
+      );
+
+      return res.status(429).json({
+        success: false,
+        error: `ขออภัย อุปกรณ์หรือเครือข่ายของคุณได้ใช้งานโควตา AI Chef ครบกำหนด ${DAILY_AI_LIMIT} ครั้งต่อวันแล้ว เพื่อป้องกันการส่งคำขอมากเกินไป กรุณาลองใหม่อีกครั้งในวันพรุ่งนี้`
+      });
+    }
+
+    // 2. Check limit by User ID
     const todayUsage = await db.getAiUsageCount(userId);
     if (todayUsage >= DAILY_AI_LIMIT) {
       // Log suspicious request attempt to audit logs
@@ -615,8 +647,8 @@ Do not wrap the JSON output in markdown block formatting like \`\`\`json. Return
       false // is_global = false (personal recipe)
     );
 
-    // Log AI quota consumption ONLY after successful generation and saving
-    await db.logAiUsage(userId);
+    // Log AI quota consumption ONLY after successful generation and saving (with IP hash)
+    await db.logAiUsage(userId, ipHash);
 
     res.status(201).json({ success: true, data: newRecipe });
   } catch (error: any) {

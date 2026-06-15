@@ -15,6 +15,7 @@ import {
   TextInput,
   useColorScheme,
   View,
+  Modal,
 } from 'react-native';
 
 export default function RegisterScreen() {
@@ -27,6 +28,8 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [acceptPolicy, setAcceptPolicy] = useState(false);
+  const [showPolicyModal, setShowPolicyModal] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +45,10 @@ export default function RegisterScreen() {
     }
     if (password.length < 6) {
       setError('รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    if (!acceptPolicy) {
+      setError('กรุณายอมรับเงื่อนไขการใช้งานและนโยบายความเป็นส่วนตัว');
       return;
     }
 
@@ -147,10 +154,78 @@ export default function RegisterScreen() {
               />
             </View>
 
+            {/* Privacy Policy Checkbox */}
+            <View style={styles.checkboxContainer}>
+              <Pressable
+                style={[styles.checkbox, { borderColor: colors.text, backgroundColor: acceptPolicy ? colors.tint : 'transparent' }]}
+                onPress={() => setAcceptPolicy(!acceptPolicy)}
+              >
+                {acceptPolicy && <Ionicons name="checkmark" size={14} color="#FFF" />}
+              </Pressable>
+              <Text style={[styles.checkboxLabel, { color: colors.text }]}>
+                ฉันยอมรับ{' '}
+                <Text
+                  style={[styles.underlineText, { color: colors.tint }]}
+                  onPress={() => setShowPolicyModal(true)}
+                >
+                  เงื่อนไขการใช้งานและนโยบายความเป็นส่วนตัว (Privacy Policy)
+                </Text>
+              </Text>
+            </View>
+
+            {/* Privacy Policy Modal */}
+            <Modal
+              visible={showPolicyModal}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setShowPolicyModal(false)}
+            >
+              <View style={styles.modalContainer}>
+                <View style={[styles.modalContent, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
+                  <Text style={[styles.modalTitle, { color: colors.text }]}>นโยบายความเป็นส่วนตัว (Privacy Policy)</Text>
+                  
+                  <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+                    <Text style={[styles.modalText, { color: colors.text }]}>
+                      ยินดีต้อนรับสู่ FridgeMate! เราให้ความสำคัญกับการคุ้มครองข้อมูลส่วนบุคคลของคุณ เพื่อความโปร่งใสและปฏิบัติตามกฎหมายคุ้มครองข้อมูลส่วนบุคคล (PDPA) เราขอชี้แจงรายละเอียดดังนี้:
+                    </Text>
+
+                    <Text style={[styles.modalSubtitle, { color: colors.text }]}>1. ข้อมูลที่เราจัดเก็บและประมวลผล</Text>
+                    <Text style={[styles.modalText, { color: colors.text }]}>
+                      • ข้อมูลวัตถุดิบและรายการอาหารที่คุณบันทึกในตู้เย็น ซึ่งจะซิงค์จากอุปกรณ์ของคุณไปยังบัญชีสมาชิกหลังเข้าสู่ระบบเพื่อให้ข้อมูลของคุณไม่สูญหาย{"\n"}
+                      • ข้อมูลประวัติการใช้งานและสูตรอาหารที่บันทึกไว้ในระบบ
+                    </Text>
+
+                    <Text style={[styles.modalSubtitle, { color: colors.text }]}>2. การปกป้องการใช้งานระบบ AI (Anonymized IP Hashing)</Text>
+                    <Text style={[styles.modalText, { color: colors.text }]}>
+                      เพื่อความปลอดภัยและป้องกันการละเมิดโควตาใช้งานระบบ AI Chef (5 ครั้งต่อวัน) ระบบจะสืบค้น IP Address ของคุณมาแปลงเป็นรหัสตัวอักษรชุดยาวผ่านการทำเข้ารหัสข้อมูล (Anonymized IP Hash ด้วย SHA-256) ซึ่ง **ไม่สามารถระบุตัวตนทางกายภาพของคุณได้จริง** และจะนำมาใช้ตรวจสอบความถี่ในการใช้งานระบบ AI เท่านั้น โดยไม่มีการบันทึก IP ตัวเลขจริงของคุณลงในฐานข้อมูล
+                    </Text>
+
+                    <Text style={[styles.modalSubtitle, { color: colors.text }]}>3. ระยะเวลาการเก็บรักษาข้อมูล</Text>
+                    <Text style={[styles.modalText, { color: colors.text }]}>
+                      เราจะเก็บรักษาข้อมูลบัญชีและวัตถุดิบของคุณไว้ตราบเท่าที่คุณยังคงใช้งานแอปพลิเคชันนี้ และคุณสามารถร้องขอให้ลบบัญชีและข้อมูลทั้งหมดของคุณอย่างถาวรผ่านแผงการตั้งค่าในแอปพลิเคชันได้ทันที
+                    </Text>
+                  </ScrollView>
+
+                  <Pressable
+                    style={[styles.modalCloseBtn, { backgroundColor: colors.tint }]}
+                    onPress={() => {
+                      setAcceptPolicy(true);
+                      setShowPolicyModal(false);
+                    }}
+                  >
+                    <Text style={styles.modalCloseBtnText}>ยอมรับและปิดหน้านี้</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </Modal>
+
             <Pressable
-              style={[styles.registerBtn, { backgroundColor: colors.tint }]}
+              style={[
+                styles.registerBtn,
+                { backgroundColor: colors.tint, opacity: (acceptPolicy && !loading) ? 1 : 0.5 }
+              ]}
               onPress={handleRegister}
-              disabled={loading}
+              disabled={loading || !acceptPolicy}
             >
               {loading ? (
                 <ActivityIndicator color="#FFF" size="small" />
@@ -303,6 +378,84 @@ const styles = StyleSheet.create({
   },
   loginLinkText: {
     fontSize: 13,
+    fontWeight: 'bold',
+  },
+  checkboxContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+    marginTop: 6,
+    gap: 10,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderWidth: 1.5,
+    borderRadius: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  checkboxLabel: {
+    fontSize: 12,
+    flex: 1,
+    lineHeight: 18,
+  },
+  underlineText: {
+    textDecorationLine: 'underline',
+    fontWeight: 'bold',
+  },
+  modalContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(47, 62, 70, 0.6)',
+    padding: 20,
+  },
+  modalContent: {
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '75%',
+    borderRadius: 20,
+    borderWidth: 1.5,
+    padding: 20,
+    shadowColor: '#2F3E46',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
+    elevation: 5,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginBottom: 14,
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  modalScroll: {
+    marginVertical: 10,
+  },
+  modalText: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginTop: 10,
+    marginBottom: 6,
+    lineHeight: 18,
+  },
+  modalCloseBtn: {
+    height: 46,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  modalCloseBtnText: {
+    color: '#FFF',
+    fontSize: 14,
     fontWeight: 'bold',
   },
 });
