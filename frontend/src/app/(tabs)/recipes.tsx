@@ -1,35 +1,48 @@
-import React, { useState, useMemo } from 'react';
+import { Colors } from "@/constants/Colors";
+import { Recipe } from "@/services/api";
+import { useFridge } from "@/store/FridgeStore";
+import { Ionicons } from "@expo/vector-icons";
+import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
-  View,
-  ScrollView,
-  Pressable,
-  ActivityIndicator,
   useColorScheme,
-  Alert,
-} from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
-import { Colors } from '@/constants/Colors';
-import { Ionicons } from '@expo/vector-icons';
-import { Recipe } from '@/services/api';
+  View,
+} from "react-native";
 
 // Modular Components
-import { RecipeCard } from '@/components/fridge/RecipeCard';
-import { RecipeDetailsModal } from '@/components/fridge/RecipeDetailsModal';
-import { AddRecipeModal } from '@/components/fridge/AddRecipeModal';
-import { AuthWarningModal } from '@/components/common/AuthWarningModal';
-import { SearchBar } from '@/components/common/SearchBar';
+import { AuthWarningModal } from "@/components/common/AuthWarningModal";
+import { SearchBar } from "@/components/common/SearchBar";
+import { AddRecipeModal } from "@/components/fridge/AddRecipeModal";
+import { RecipeCard } from "@/components/fridge/RecipeCard";
+import { RecipeDetailsModal } from "@/components/fridge/RecipeDetailsModal";
 
 export default function RecipesScreen() {
-  const { recipes, isLoading, toggleFavorite, addCustomRecipe, updateCustomRecipe, deleteRecipe, toggleRecipeActive, user } = useFridge();
-  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const {
+    recipes,
+    isLoading,
+    toggleFavorite,
+    addCustomRecipe,
+    updateCustomRecipe,
+    deleteRecipe,
+    toggleRecipeActive,
+    user,
+  } = useFridge();
+  const colorScheme = useColorScheme() === "dark" ? "dark" : "light";
   const colors = Colors[colorScheme];
 
   // Navigation state inside recipes screen
-  const [activeSubTab, setActiveSubTab] = useState<'recommend' | 'favorite'>('recommend');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [originFilter, setOriginFilter] = useState<'all' | 'personal' | 'system'>('all');
+  const [activeSubTab, setActiveSubTab] = useState<"recommend" | "favorite">(
+    "recommend",
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [originFilter, setOriginFilter] = useState<
+    "all" | "personal" | "system"
+  >("all");
 
   // Modal display states
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
@@ -65,45 +78,57 @@ export default function RecipesScreen() {
     let filtered = recipes;
 
     // Filter by recipe origin
-    if (originFilter === 'personal') {
+    if (originFilter === "personal") {
       filtered = filtered.filter((r) => !r.is_global);
-    } else if (originFilter === 'system') {
+    } else if (originFilter === "system") {
       filtered = filtered.filter((r) => r.is_global);
     }
 
-    if (activeSubTab === 'favorite') {
+    if (activeSubTab === "favorite") {
       filtered = filtered.filter((r) => r.is_favorite);
     }
-    
+
     if (searchQuery.trim().length > 0) {
       const query = searchQuery.toLowerCase().trim();
       filtered = filtered.filter((r) => {
         const titleMatch = r.title.toLowerCase().includes(query);
-        const ingredientMatch = r.ingredients?.some((ing) => ing.name.toLowerCase().includes(query)) ?? false;
+        const ingredientMatch =
+          r.ingredients?.some((ing) =>
+            ing.name.toLowerCase().includes(query),
+          ) ?? false;
         return titleMatch || ingredientMatch;
       });
     }
-    
+
     return filtered;
   }, [recipes, activeSubTab, searchQuery, originFilter]);
-
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Sub tabs selector */}
-      {user?.role !== 'admin' && (
-        <View style={[styles.subTabContainer, { borderBottomColor: colors.border }]}>
+      {user?.role !== "admin" && (
+        <View
+          style={[styles.subTabContainer, { borderBottomColor: colors.border }]}
+        >
           <Pressable
             style={[
               styles.subTabButton,
-              activeSubTab === 'recommend' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
+              activeSubTab === "recommend" && [
+                styles.activeSubTab,
+                { borderBottomColor: colors.tint },
+              ],
             ]}
-            onPress={() => setActiveSubTab('recommend')}
+            onPress={() => setActiveSubTab("recommend")}
           >
             <Text
               style={[
                 styles.subTabText,
-                { color: activeSubTab === 'recommend' ? colors.text : colors.textMuted }
+                {
+                  color:
+                    activeSubTab === "recommend"
+                      ? colors.text
+                      : colors.textMuted,
+                },
               ]}
             >
               เมนูแนะนำตามตู้เย็น
@@ -112,14 +137,22 @@ export default function RecipesScreen() {
           <Pressable
             style={[
               styles.subTabButton,
-              activeSubTab === 'favorite' && [styles.activeSubTab, { borderBottomColor: colors.tint }]
+              activeSubTab === "favorite" && [
+                styles.activeSubTab,
+                { borderBottomColor: colors.tint },
+              ],
             ]}
-            onPress={() => setActiveSubTab('favorite')}
+            onPress={() => setActiveSubTab("favorite")}
           >
             <Text
               style={[
                 styles.subTabText,
-                { color: activeSubTab === 'favorite' ? colors.text : colors.textMuted }
+                {
+                  color:
+                    activeSubTab === "favorite"
+                      ? colors.text
+                      : colors.textMuted,
+                },
               ]}
             >
               เมนูโปรดของคุณ ⭐
@@ -130,13 +163,23 @@ export default function RecipesScreen() {
 
       {/* Search Bar Component */}
       <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 2 }}>
-        <SearchBar value={searchQuery} onChangeText={setSearchQuery} colors={colors} />
+        <SearchBar
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          colors={colors}
+          placeholder="ค้นหาสูตรอาหาร..."
+        />
       </View>
 
       {/* Recipe Origin Filter Chips */}
       <View style={styles.originFilterRow}>
-        {(['all', 'personal', 'system'] as const).map((opt) => {
-          const label = opt === 'all' ? 'ทั้งหมด' : opt === 'personal' ? 'สูตรของฉัน' : 'สูตรจากระบบ';
+        {(["all", "personal", "system"] as const).map((opt) => {
+          const label =
+            opt === "all"
+              ? "ทั้งหมด"
+              : opt === "personal"
+                ? "สูตรของฉัน"
+                : "สูตรจากระบบ";
           const isActive = originFilter === opt;
           return (
             <Pressable
@@ -145,29 +188,51 @@ export default function RecipesScreen() {
               style={[
                 styles.originChip,
                 { borderColor: colors.border },
-                isActive && [styles.originChipActive, { backgroundColor: colors.tint }]
+                isActive && [
+                  styles.originChipActive,
+                  { backgroundColor: colors.tint },
+                ],
               ]}
             >
-              <Text style={[styles.originChipText, { color: isActive ? '#FFF' : colors.text }]}>{label}</Text>
+              <Text
+                style={[
+                  styles.originChipText,
+                  { color: isActive ? "#FFF" : colors.text },
+                ]}
+              >
+                {label}
+              </Text>
             </Pressable>
           );
         })}
       </View>
 
       <ScrollView contentContainerStyle={styles.listContainer}>
-
         {isLoading ? (
-          <ActivityIndicator size="large" color={colors.tint} style={{ marginTop: 40 }} />
+          <ActivityIndicator
+            size="large"
+            color={colors.tint}
+            style={{ marginTop: 40 }}
+          />
         ) : displayRecipes.length === 0 ? (
           <View style={styles.emptyState}>
             <Text style={{ fontSize: 48, marginBottom: 12 }}>🍳</Text>
             <Text style={[styles.emptyText, { color: colors.text }]}>
-              {activeSubTab === 'favorite' ? 'ไม่มีรายการเมนูโปรด' : 'ไม่พบรายการสูตรอาหาร'}
+              {activeSubTab === "favorite"
+                ? "ไม่มีรายการเมนูโปรด"
+                : "ไม่พบรายการสูตรอาหาร"}
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 4, textAlign: 'center' }}>
-              {activeSubTab === 'favorite'
-                ? 'กดรูปหัวใจบนการ์ดเมนูเพื่อบันทึกรายการโปรดของคุณ'
-                : 'ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล'}
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 13,
+                marginTop: 4,
+                textAlign: "center",
+              }}
+            >
+              {activeSubTab === "favorite"
+                ? "กดรูปหัวใจบนการ์ดเมนูเพื่อบันทึกรายการโปรดของคุณ"
+                : "ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล"}
             </Text>
           </View>
         ) : (
@@ -187,12 +252,16 @@ export default function RecipesScreen() {
                 }}
                 onDelete={async (id) => {
                   Alert.alert(
-                    'ยืนยันการลบสูตรอาหาร',
-                    'คุณแน่ใจหรือไม่ที่จะลบสูตรอาหารนี้ออกจากระบบ?',
+                    "ยืนยันการลบสูตรอาหาร",
+                    "คุณแน่ใจหรือไม่ที่จะลบสูตรอาหารนี้ออกจากระบบ?",
                     [
-                      { text: 'ยกเลิก', style: 'cancel' },
-                      { text: 'ลบ', style: 'destructive', onPress: () => deleteRecipe(id) }
-                    ]
+                      { text: "ยกเลิก", style: "cancel" },
+                      {
+                        text: "ลบ",
+                        style: "destructive",
+                        onPress: () => deleteRecipe(id),
+                      },
+                    ],
                   );
                 }}
                 onToggleActive={async (id, currentActive) => {
@@ -216,9 +285,13 @@ export default function RecipesScreen() {
           }
         }}
       >
-        <Ionicons name={user?.role === 'admin' ? 'globe-outline' : 'add'} size={20} color="#FFF" />
+        <Ionicons
+          name={user?.role === "admin" ? "globe-outline" : "add"}
+          size={20}
+          color="#FFF"
+        />
         <Text style={styles.fabBtnText}>
-          {user?.role === 'admin' ? 'สร้างสูตรอาหารส่วนกลาง' : 'แชร์สูตรอาหาร'}
+          {user?.role === "admin" ? "สร้างสูตรอาหารส่วนกลาง" : "แชร์สูตรอาหาร"}
         </Text>
       </Pressable>
 
@@ -238,7 +311,7 @@ export default function RecipesScreen() {
         }}
         onSave={handleSaveRecipe}
         colors={colors}
-        isAdmin={user?.role === 'admin'}
+        isAdmin={user?.role === "admin"}
         recipeToEdit={recipeToEdit}
       />
 
@@ -257,61 +330,61 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   subTabContainer: {
-    flexDirection: 'row',
+    flexDirection: "row",
     height: 48,
     borderBottomWidth: 1.5,
   },
   subTabButton: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   activeSubTab: {
     borderBottomWidth: 3,
   },
   subTabText: {
     fontSize: 13,
-    fontWeight: 'bold',
+    fontWeight: "bold",
   },
   listContainer: {
     padding: 20,
     paddingBottom: 100, // Safe padding for FAB
   },
   emptyState: {
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 80,
   },
   emptyText: {
     fontSize: 16,
-    fontWeight: 'bold',
+    fontWeight: "bold",
   },
   recipesList: {
     gap: 14,
   },
   fabBtn: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 20,
     right: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 24,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 8,
     elevation: 4,
   },
   fabBtnText: {
-    color: '#FFF',
+    color: "#FFF",
     fontSize: 13,
-    fontWeight: 'bold',
+    fontWeight: "bold",
   },
   originFilterRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     paddingHorizontal: 20,
     paddingTop: 8,
@@ -324,10 +397,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   originChipActive: {
-    borderColor: 'transparent',
+    borderColor: "transparent",
   },
   originChipText: {
     fontSize: 11,
-    fontWeight: 'bold',
+    fontWeight: "bold",
   },
 });
