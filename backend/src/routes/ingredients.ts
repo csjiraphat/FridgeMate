@@ -4,13 +4,7 @@ import { parseFallback } from '../utils/fallbackParser';
 import multer from 'multer';
 import { Jimp } from 'jimp';
 import jsQR from 'jsqr';
-import { 
-  RGBLuminanceSource, 
-  BinaryBitmap, 
-  HybridBinarizer, 
-  MultiFormatReader,
-  DecodeHintType
-} from '@zxing/library';
+import { decodeBarcodeZXing } from '../utils/barcodeDecoder';
 
 const router = Router();
 const db = getDatabase();
@@ -211,55 +205,6 @@ If there is no readable barcode or QR code, reply with 'NO_CODE'.`;
     }
   }
   return null;
-}
-
-// Helper function to decode barcode using @zxing/library
-// Tries HybridBinarizer first, then GlobalHistogramBinarizer (handles uneven lighting better)
-function decodeBarcodeZXing(image: any): string | null {
-  try {
-    const { width, height } = image.bitmap;
-    const rawData = image.bitmap.data;
-    const len = width * height;
-    const luminances = new Uint8ClampedArray(len);
-    
-    for (let i = 0; i < len; i++) {
-      const r = rawData[i * 4];
-      const g = rawData[i * 4 + 1];
-      const b = rawData[i * 4 + 2];
-      luminances[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    }
-
-    const source = new RGBLuminanceSource(luminances, width, height);
-
-    // Explicitly tell ZXing which formats to look for — improves accuracy significantly
-    const hints = new Map();
-    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-      3,  // EAN_13
-      4,  // EAN_8
-      12, // UPC_A
-      13, // UPC_E
-      1,  // CODE_39
-      2,  // CODE_128
-    ]);
-    hints.set(DecodeHintType.TRY_HARDER, true);
-    
-    const reader = new MultiFormatReader();
-    reader.setHints(hints);
-
-    // Attempt 1: HybridBinarizer (better for sharp, high-contrast images)
-    try {
-      const bitmap = new BinaryBitmap(new HybridBinarizer(source));
-      return reader.decode(bitmap).getText();
-    } catch (_) {}
-
-    // Attempt 2: GlobalHistogramBinarizer (better for images with uneven lighting / glare)
-    const { GlobalHistogramBinarizer } = require('@zxing/library');
-    const bitmap2 = new BinaryBitmap(new GlobalHistogramBinarizer(source));
-    return reader.decode(bitmap2).getText();
-
-  } catch (err) {
-    return null;
-  }
 }
 
 // POST /api/ingredients/scan-image - Scan QR or Barcode from uploaded image file

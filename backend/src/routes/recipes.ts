@@ -313,6 +313,22 @@ router.post(
 );
 
 // PUT /api/recipes/admin/:id/toggle - Toggle recipe active status (Admin only)
+router.get("/admin/disabled", async (req: Request, res: Response) => {
+  try {
+    const adminId = req.query.adminId as string;
+    if (!(await isAdminUser(adminId))) {
+      return res
+        .status(403)
+        .json({ success: false, error: "ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ดูแลระบบ" });
+    }
+
+    const recipes = await db.getDisabledRecipes();
+    res.json({ success: true, data: recipes });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.put("/admin/:id/toggle", async (req: Request, res: Response) => {
   try {
     const adminId = req.body.adminId as string;

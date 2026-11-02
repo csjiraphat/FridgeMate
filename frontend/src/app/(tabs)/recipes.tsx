@@ -1,8 +1,8 @@
 import { Colors } from "@/constants/Colors";
-import { Recipe } from "@/services/api";
+import { api, Recipe } from "@/services/api";
 import { useFridge } from "@/store/FridgeStore";
 import { Ionicons } from "@expo/vector-icons";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -43,12 +43,29 @@ export default function RecipesScreen() {
   const [originFilter, setOriginFilter] = useState<
     "all" | "personal" | "system"
   >("all");
+  const [disabledRecipes, setDisabledRecipes] = useState<Recipe[]>([]);
+  const [isDisabledLoading, setIsDisabledLoading] = useState(false);
+  const [disabledLoadError, setDisabledLoadError] = useState<string | null>(null);
 
   // Modal display states
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [recipeToEdit, setRecipeToEdit] = useState<Recipe | null>(null);
+
+  const loadDisabledRecipes = useCallback(async () => {
+    if (!user || user.role !== "admin") return;
+    setIsDisabledLoading(true);
+    setDisabledLoadError(null);
+    try {
+      const disabled = await api.adminGetDisabledRecipes(user.id);
+      setDisabledRecipes(disabled);
+    } catch (error: any) {
+      setDisabledLoadError(error?.message || "โหลดรายการสูตรที่ปิดใช้งานไม่สำเร็จ");
+    } finally {
+      setIsDisabledLoading(false);
+    }
+  }, [user]);
 
   const handleSaveRecipe = async (data: any) => {
     if (data.recipeId) {
@@ -75,10 +92,22 @@ export default function RecipesScreen() {
 
   // Filtered recipes
   const displayRecipes = useMemo(() => {
-    let filtered = recipes;
+    let filtered =
+      user?.role === "admin" && originFilter === "personal"
+        ? disabledRecipes
+        : recipes;
 
-    // Filter by recipe origin
-    if (originFilter === "personal") {
+    // For admins, keep disabled global recipes in their own filter.
+    if (user?.role === "admin") {
+      if (originFilter === "personal") {
+        filtered = filtered.filter((r) => !r.is_active);
+      } else {
+        filtered = filtered.filter((r) => r.is_active);
+        if (originFilter === "system") {
+          filtered = filtered.filter((r) => r.is_global);
+        }
+      }
+    } else if (originFilter === "personal") {
       filtered = filtered.filter((r) => !r.is_global);
     } else if (originFilter === "system") {
       filtered = filtered.filter((r) => r.is_global);
@@ -101,7 +130,7 @@ export default function RecipesScreen() {
     }
 
     return filtered;
-  }, [recipes, activeSubTab, searchQuery, originFilter]);
+  }, [recipes, disabledRecipes, activeSubTab, searchQuery, originFilter, user?.role]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -178,13 +207,20 @@ export default function RecipesScreen() {
             opt === "all"
               ? "ทั้งหมด"
               : opt === "personal"
-                ? "สูตรของฉัน"
+                ? user?.role === "admin"
+                  ? "ปิดใช้งาน"
+                  : "สูตรของฉัน"
                 : "สูตรจากระบบ";
           const isActive = originFilter === opt;
           return (
             <Pressable
               key={opt}
-              onPress={() => setOriginFilter(opt)}
+              onPress={() => {
+                setOriginFilter(opt);
+                if (user?.role === "admin" && opt === "personal") {
+                  void loadDisabledRecipes();
+                }
+              }}
               style={[
                 styles.originChip,
                 { borderColor: colors.border },
@@ -208,7 +244,10 @@ export default function RecipesScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.listContainer}>
-        {isLoading ? (
+        {isLoading ||
+        (user?.role === "admin" &&
+          originFilter === "personal" &&
+          isDisabledLoading) ? (
           <ActivityIndicator
             size="large"
             color={colors.tint}
@@ -218,7 +257,9 @@ export default function RecipesScreen() {
           <View style={styles.emptyState}>
             <Text style={{ fontSize: 48, marginBottom: 12 }}>🍳</Text>
             <Text style={[styles.emptyText, { color: colors.text }]}>
-              {activeSubTab === "favorite"
+              {disabledLoadError && user?.role === "admin" && originFilter === "personal"
+                ? "โหลดรายการสูตรอาหารไม่สำเร็จ"
+                : activeSubTab === "favorite"
                 ? "ไม่มีรายการเมนูโปรด"
                 : "ไม่พบรายการสูตรอาหาร"}
             </Text>
@@ -230,9 +271,13 @@ export default function RecipesScreen() {
                 textAlign: "center",
               }}
             >
-              {activeSubTab === "favorite"
+              {disabledLoadError && user?.role === "admin" && originFilter === "personal"
+                ? disabledLoadError
+                : activeSubTab === "favorite"
                 ? "กดรูปหัวใจบนการ์ดเมนูเพื่อบันทึกรายการโปรดของคุณ"
-                : "ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล"}
+                : user?.role === "admin" && originFilter === "personal"
+                  ? "ยังไม่มีสูตรอาหารที่ปิดใช้งาน"
+                  : "ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล"}
             </Text>
           </View>
         ) : (
@@ -259,13 +304,17 @@ export default function RecipesScreen() {
                       {
                         text: "ลบ",
                         style: "destructive",
-                        onPress: () => deleteRecipe(id),
+                        onPress: async () => {
+                          await deleteRecipe(id);
+                          await loadDisabledRecipes();
+                        },
                       },
                     ],
                   );
                 }}
                 onToggleActive={async (id, currentActive) => {
                   await toggleRecipeActive(id, !currentActive);
+                  await loadDisabledRecipes();
                 }}
               />
             ))}

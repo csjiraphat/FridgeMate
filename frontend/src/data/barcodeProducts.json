@@ -1,0 +1,23 @@
+{
+  "8851132900414": {
+    "name": "บิ๊กซี ไอศกรีมรสช็อกโกแลตและช็อกโกแลตชิพ",
+    "category": "Frozen",
+    "quantity": 420,
+    "unit": "กรัม",
+    "sources": [
+      "https://www.foodpanda.la/en/shop/lro1/hyper-market-75001-biksii-wnyngchn",
+      "https://www.priceza.com/b/groceries/ไอศครีม%20และของหวาน/bigc"
+    ],
+    "verifiedAt": "2026-11-02"
+  },
+  "8850653798951": {
+    "name": "ซูเปอร์เชฟ ไส้กรอกไก่หนังกรอบ",
+    "category": "Meat",
+    "quantity": 500,
+    "unit": "กรัม",
+    "sources": [
+      "https://www.priceza.com/s/ราคา/ซูเปอร์เชฟ-ไส้กรอกไก่หนังกรอบ"
+    ],
+    "verifiedAt": "2026-11-02"
+  }
+}

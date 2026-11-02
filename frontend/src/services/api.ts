@@ -190,22 +190,25 @@ export const api = {
   },
 
   async lookupQR(code: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }> {
-    const res = await fetch(`${BASE_URL}/ingredients/scan?code=${code}`);
+    const res = await fetch(`${BASE_URL}/ingredients/scan?code=${encodeURIComponent(code)}`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
   async lookupBarcodeWithGemini(barcode: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }> {
-    const res = await fetch(`${BASE_URL}/ingredients/lookup-barcode?barcode=${barcode}`);
+    const res = await fetch(`${BASE_URL}/ingredients/lookup-barcode?barcode=${encodeURIComponent(barcode)}`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async scanImageForQR(imageUri: string): Promise<string> {
+  async scanImageForQR(imageUri: string, imageFile?: File): Promise<string> {
     // XMLHttpRequest is required for reliable multipart/form-data uploads in React Native.
     // fetch() with FormData hits "Unsupported FormDataPart implementation" on Hermes/JSC.
+    const webFile = Platform.OS === 'web'
+      ? imageFile ?? await (await fetch(imageUri)).blob()
+      : undefined;
     return new Promise((resolve, reject) => {
       const uriParts = imageUri.split('/');
       const fileName = uriParts[uriParts.length - 1] || 'scan.jpg';
@@ -213,11 +216,11 @@ export const api = {
       const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
 
       const formData = new FormData();
-      formData.append('image', {
-        uri: imageUri,
-        type: mimeType,
-        name: fileName,
-      } as any);
+      if (webFile) {
+        formData.append('image', webFile, imageFile?.name || fileName);
+      } else {
+        formData.append('image', { uri: imageUri, type: mimeType, name: fileName } as any);
+      }
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE_URL}/ingredients/scan-image`);
@@ -226,8 +229,8 @@ export const api = {
       xhr.onload = () => {
         try {
           const json = JSON.parse(xhr.responseText);
-          if (json.success) {
-            resolve(json.data);
+          if (xhr.status >= 200 && xhr.status < 300 && json.success && typeof json.data === 'string' && json.data.trim()) {
+            resolve(json.data.trim());
           } else {
             reject(new Error(json.error || 'สแกนไม่สำเร็จ'));
           }
@@ -473,6 +476,13 @@ export const api = {
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return true;
+  },
+
+  async adminGetDisabledRecipes(adminId: string): Promise<Recipe[]> {
+    const res = await fetch(`${BASE_URL}/recipes/admin/disabled?adminId=${encodeURIComponent(adminId)}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
   },
 
   async adminDeleteRecipe(adminId: string, recipeId: string): Promise<boolean> {

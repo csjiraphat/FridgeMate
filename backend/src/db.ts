@@ -171,6 +171,7 @@ export interface IDatabase {
 
   // Recipes Methods
   getRecipes(userId: string): Promise<Recipe[]>;
+  getDisabledRecipes(): Promise<Recipe[]>;
   toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean>;
   addCustomRecipe(userId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], isGlobal?: boolean, imageUrl?: string): Promise<Recipe>;
   updateCustomRecipe(recipeId: string, title: string, prepTime: string, difficulty: string, instructions: string[], ingredients: { name: string; amount: string }[], imageUrl?: string | null): Promise<Recipe>;
@@ -447,6 +448,24 @@ class PostgresDatabase implements IDatabase {
     for (const r of recipes) {
       const ingRes = await this.pool.query('SELECT name, amount FROM recipe_ingredients WHERE recipe_id = $1', [r.id]);
       r.ingredients = ingRes.rows;
+    }
+
+    return recipes;
+  }
+
+  async getDisabledRecipes(): Promise<Recipe[]> {
+    const recipesRes = await this.pool.query(
+      `SELECT * FROM recipes WHERE is_active = FALSE ORDER BY created_at DESC`
+    );
+    const recipes: Recipe[] = recipesRes.rows;
+
+    for (const recipe of recipes) {
+      const ingredientsRes = await this.pool.query(
+        'SELECT name, amount FROM recipe_ingredients WHERE recipe_id = $1',
+        [recipe.id]
+      );
+      recipe.ingredients = ingredientsRes.rows;
+      recipe.is_favorite = false;
     }
 
     return recipes;
@@ -752,7 +771,15 @@ class MockDatabase implements IDatabase {
         if (data.ingredients) this.ingredients = data.ingredients;
         if (data.recipes) {
           const customRecipes = data.recipes.filter((r: Recipe) => !r.is_global);
-          this.recipes = [...DEFAULT_RECIPES, ...customRecipes];
+          const savedActiveStates = new Map<string, boolean>();
+          data.recipes
+            .filter((r: Recipe) => r.is_global)
+            .forEach((r: Recipe) => savedActiveStates.set(r.id, r.is_active));
+          const defaultRecipes = DEFAULT_RECIPES.map((recipe) => ({
+            ...recipe,
+            is_active: savedActiveStates.get(recipe.id) ?? recipe.is_active,
+          }));
+          this.recipes = [...defaultRecipes, ...customRecipes];
         }
         if (data.favorites) this.favorites = new Set(data.favorites);
         if (data.auditLogs) this.auditLogs = data.auditLogs;
@@ -1063,6 +1090,12 @@ class MockDatabase implements IDatabase {
       ...r,
       is_favorite: this.favorites.has(`${userId}:${r.id}`)
     }));
+  }
+
+  async getDisabledRecipes(): Promise<Recipe[]> {
+    return this.recipes
+      .filter((recipe) => !recipe.is_active)
+      .map((recipe) => ({ ...recipe, is_favorite: false }));
   }
 
   async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
@@ -1385,6 +1418,10 @@ class DualDatabase implements IDatabase {
     return (this.pgDb || this.mockDb).getRecipes(userId);
   }
 
+  async getDisabledRecipes(): Promise<Recipe[]> {
+    return (this.pgDb || this.mockDb).getDisabledRecipes();
+  }
+
   async toggleFavoriteRecipe(userId: string, recipeId: string): Promise<boolean> {
     const db = this.getActiveDb(userId);
     return db.toggleFavoriteRecipe(userId, recipeId);
@@ -1453,7 +1490,9 @@ class DualDatabase implements IDatabase {
   }
 
   async setRecipeActiveStatus(recipeId: string, isActive: boolean): Promise<boolean> {
-    const db = this.getActiveDbByItemId(recipeId);
+    // Recipe lists are read from Postgres whenever it is configured, so status
+    // changes must target that same database even when a recipe ID starts with "rec-".
+    const db = this.pgDb || this.mockDb;
     return db.setRecipeActiveStatus(recipeId, isActive);
   }
 

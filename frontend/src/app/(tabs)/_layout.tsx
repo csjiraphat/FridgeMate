@@ -56,7 +56,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="scan"
         options={{
-          title: 'สแกน QR บรรจุภัณฑ์',
+          title: 'สแกน QR Code / บาร์โค้ด',
           tabBarLabel: '',
           tabBarButton: isAdmin ? () => null : undefined, // ซ่อนแท็บสแกนสำหรับแอดมินโดยสมบูรณ์
           tabBarIcon: ({ color, focused }) => (

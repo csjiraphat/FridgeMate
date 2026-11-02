@@ -266,7 +266,7 @@ export async function fetchProductFromOpenFoodFacts(
     throw new Error("Invalid barcode: expected numeric digits");
   }
 
-  const url = `https://world.openfoodfacts.org/api/v3.6/product/${encodeURIComponent(normalizedBarcode)}.json?fields=product_name,product_name_th,brands,quantity,product_quantity,product_quantity_unit,categories,categories_tags`;
+  const url = `https://world.openfoodfacts.org/api/v3.6/product/${encodeURIComponent(normalizedBarcode)}.json?fields=product_name,product_name_th,product_name_en,brands,quantity,product_quantity,product_quantity_unit,categories,categories_tags`;
 
   try {
     const response = await fetch(url, {
@@ -289,24 +289,25 @@ export async function fetchProductFromOpenFoodFacts(
 
     const json = await response.json();
 
-    if (json.status !== 1 || !json.product) {
+    // API v3 returns a string status; v2 used numeric status 1.
+    const found = json.status === 1 || ["success", "success_with_warnings", "success_with_errors"].includes(json.status);
+    if (!found || !json.product) {
       throw new Error("ไม่พบข้อมูลสินค้านี้ในฐานข้อมูลสากล Open Food Facts");
     }
 
     const prod = json.product;
 
     // Resolve name with priorities: Thai -> English -> generic name
-    let productName =
-      prod.product_name_th || prod.product_name || prod.product_name_en || "";
+    let productName = [prod.product_name_th, prod.product_name, prod.product_name_en]
+      .find((value): value is string => typeof value === "string" && !!value.trim())?.trim();
+    if (!productName) {
+      throw new Error("ข้อมูลสินค้านี้ยังไม่มีชื่อในฐานข้อมูล Open Food Facts");
+    }
 
     // Append brand if available to make it look premium
     const brand = prod.brands ? prod.brands.split(",")[0].trim() : "";
     if (brand && !productName.toLowerCase().includes(brand.toLowerCase())) {
       productName = `${productName} (${brand})`;
-    }
-
-    if (!productName) {
-      productName = `สินค้าบาร์โค้ด ${normalizedBarcode}`;
     }
 
     const categoriesStr = prod.categories || "";

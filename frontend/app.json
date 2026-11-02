@@ -33,6 +33,14 @@
             "imageWidth": 120
           }
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "อนุญาตให้ FridgeMate ใช้กล้องเพื่อสแกน QR Code และบาร์โค้ดสินค้า",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
       ]
     ],
     "experiments": {
