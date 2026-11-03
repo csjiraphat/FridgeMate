@@ -1,3 +1,4 @@
+import { normalizeAuditLog, AuditCategory, AuditSeverity } from './utils/auditLog';
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -44,7 +45,11 @@ export interface Recipe {
 
 export interface AuditLog {
   id: string;
-  admin_email: string;
+  admin_email: string; // Legacy actor field, retained for compatibility
+  actor_email?: string;
+  target_email?: string | null;
+  category?: AuditCategory;
+  severity?: AuditSeverity;
   action: string;
   details: string;
   created_at: string;
@@ -190,7 +195,7 @@ export interface IDatabase {
 
   
   // Audit Logs Methods
-  addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean>;
+  addAuditLog(adminEmail: string, action: string, details: string, targetEmail?: string | null): Promise<boolean>;
   getAuditLogs(): Promise<AuditLog[]>;
 
   // Classification Caching Methods
@@ -203,11 +208,13 @@ export interface IDatabase {
 // PostgreSQL Implementation
 class PostgresDatabase implements IDatabase {
   private pool: Pool;
+  private auditLogReady: Promise<void>;
 
   constructor(connectionString: string) {
     this.pool = new Pool({ connectionString });
     console.log('[Database] Initialized PostgreSQL connection pool');
-    this.initAuditLogTable().catch(err => {
+    this.auditLogReady = this.initAuditLogTable();
+    this.auditLogReady.catch(err => {
       console.error('[Database] Failed to initialize audit_logs table:', err.message);
     });
     this.initUserTableUpdates().catch(err => {
@@ -264,6 +271,11 @@ class PostgresDatabase implements IDatabase {
         details TEXT NOT NULL,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+    await this.pool.query(`
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_email VARCHAR(255);
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS target_email VARCHAR(255);
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS category VARCHAR(50);
     `);
     console.log('[Database] Checked/created audit_logs table successfully');
   }
@@ -680,17 +692,24 @@ class PostgresDatabase implements IDatabase {
   }
 
 
-  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
+  async addAuditLog(adminEmail: string, action: string, details: string, targetEmail?: string | null): Promise<boolean> {
+    await this.auditLogReady;
+    const metadata = normalizeAuditLog({ admin_email: adminEmail, action, details, target_email: targetEmail });
     const res = await this.pool.query(
-      "INSERT INTO audit_logs (admin_email, action, details) VALUES ($1, $2, $3)",
-      [adminEmail, action, details]
+      "INSERT INTO audit_logs (admin_email, actor_email, target_email, category, action, details) VALUES ($1, $1, $2, $3, $4, $5)",
+      [adminEmail, metadata.target_email, metadata.category, action, details]
     );
     return (res.rowCount ?? 0) > 0;
   }
 
   async getAuditLogs(): Promise<AuditLog[]> {
+    await this.auditLogReady;
     const res = await this.pool.query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100");
-    return res.rows;
+    return res.rows.map(log => normalizeAuditLog({
+      ...log,
+      // NULL metadata denotes a record written before the schema update.
+      target_email: log.actor_email == null ? undefined : log.target_email,
+    }));
   }
 
   async getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null> {
@@ -1240,14 +1259,15 @@ class MockDatabase implements IDatabase {
   }
 
 
-  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
-    const newLog: AuditLog = {
+  async addAuditLog(adminEmail: string, action: string, details: string, targetEmail?: string | null): Promise<boolean> {
+    const newLog: AuditLog = normalizeAuditLog({
+      target_email: targetEmail,
       id: `log-${Math.random().toString(36).substring(2, 9)}`,
       admin_email: adminEmail,
       action,
       details,
       created_at: new Date().toISOString()
-    };
+    });
     this.auditLogs.unshift(newLog);
     if (this.auditLogs.length > 100) {
       this.auditLogs = this.auditLogs.slice(0, 100);
@@ -1257,7 +1277,7 @@ class MockDatabase implements IDatabase {
   }
 
   async getAuditLogs(): Promise<AuditLog[]> {
-    return this.auditLogs;
+    return this.auditLogs.map(log => normalizeAuditLog(log));
   }
 
   async getClassification(name: string): Promise<{ category: string; unit: string; expiryDays: number } | null> {
@@ -1506,8 +1526,8 @@ class DualDatabase implements IDatabase {
   }
 
 
-  async addAuditLog(adminEmail: string, action: string, details: string): Promise<boolean> {
-    return (this.pgDb || this.mockDb).addAuditLog(adminEmail, action, details);
+  async addAuditLog(adminEmail: string, action: string, details: string, targetEmail?: string | null): Promise<boolean> {
+    return (this.pgDb || this.mockDb).addAuditLog(adminEmail, action, details, targetEmail);
   }
 
   async getAuditLogs(): Promise<AuditLog[]> {

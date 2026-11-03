@@ -1,6 +1,6 @@
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,10 +18,30 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useIngredientScanner } from '@/hooks/useIngredientScanner';
-import { QR_PRESETS, SCAN_FORMATS } from '@/constants/Scanner';
+import { QR_PRESETS, SCAN_FORMATS, SCAN_LOGIN_NOTICE } from '@/constants/Scanner';
+import { useFridge } from '@/store/FridgeStore';
+import { LoginRequiredNotice } from '@/components/common/LoginRequiredNotice';
 import { CATEGORY_MAP } from '@/components/fridge/CategorySelector';
 
 export default function ScanScreen() {
+  const { user } = useFridge();
+  const router = useRouter();
+  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+
+  if (!user) {
+    return (
+      <LoginRequiredNotice
+        {...SCAN_LOGIN_NOTICE}
+        colors={Colors[colorScheme]}
+        onLogin={() => router.push('/auth/login')}
+      />
+    );
+  }
+
+  return <MemberScanScreen key={user.id} />;
+}
+
+function MemberScanScreen() {
   const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
   const [permission, requestPermission] = useCameraPermissions();

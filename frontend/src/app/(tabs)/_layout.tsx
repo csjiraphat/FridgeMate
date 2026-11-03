@@ -1,14 +1,14 @@
-import { Colors } from '@/constants/Colors';
-import { Ionicons } from '@expo/vector-icons';
-import { Tabs } from 'expo-router';
-import { Platform, useColorScheme, View } from 'react-native';
-import { useFridge } from '@/store/FridgeStore';
+import { Colors } from "@/constants/Colors";
+import { useFridge } from "@/store/FridgeStore";
+import { Ionicons } from "@expo/vector-icons";
+import { Tabs } from "expo-router";
+import { Platform, useColorScheme, View } from "react-native";
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const colorScheme = useColorScheme() === "dark" ? "dark" : "light";
   const colors = Colors[colorScheme];
   const { user } = useFridge();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === "admin";
 
   return (
     <Tabs
@@ -18,12 +18,12 @@ export default function TabLayout() {
         tabBarStyle: {
           backgroundColor: colors.cardBackground,
           borderTopColor: colors.border,
-          height: Platform.OS === 'ios' ? 88 : 68,
-          paddingBottom: Platform.OS === 'ios' ? 28 : 12,
+          height: Platform.OS === "ios" ? 88 : 68,
+          paddingBottom: Platform.OS === "ios" ? 28 : 12,
           paddingTop: 10,
           borderTopWidth: 1.5,
           elevation: 8,
-          shadowColor: '#2F3E46',
+          shadowColor: "#2F3E46",
           shadowOffset: { width: 0, height: -4 },
           shadowOpacity: 0.04,
           shadowRadius: 10,
@@ -36,7 +36,7 @@ export default function TabLayout() {
         },
         headerTintColor: colors.text,
         headerTitleStyle: {
-          fontWeight: '900',
+          fontWeight: "900",
           fontSize: 22,
           letterSpacing: -0.5,
         },
@@ -45,19 +45,31 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: isAdmin ? 'แผงควบคุมระบบ' : 'วัตถุดิบทั้งหมด',
-          tabBarLabel: isAdmin ? 'แดชบอร์ด' : 'ของในตู้เย็น',
+          title: isAdmin ? "แผงควบคุมระบบ" : "วัตถุดิบทั้งหมด",
+          tabBarLabel: isAdmin ? "แดชบอร์ด" : "ของในตู้เย็น",
           headerShown: false, // We will build a custom header on the dashboard
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? (isAdmin ? 'stats-chart' : 'basket') : (isAdmin ? 'stats-chart-outline' : 'basket-outline')} size={24} color={color} />
+            <Ionicons
+              name={
+                focused
+                  ? isAdmin
+                    ? "stats-chart"
+                    : "basket"
+                  : isAdmin
+                    ? "stats-chart-outline"
+                    : "basket-outline"
+              }
+              size={24}
+              color={color}
+            />
           ),
         }}
       />
       <Tabs.Screen
         name="scan"
         options={{
-          title: 'สแกน QR Code / บาร์โค้ด',
-          tabBarLabel: '',
+          title: "สแกน QR Code / บาร์โค้ด",
+          tabBarLabel: "",
           tabBarButton: isAdmin ? () => null : undefined, // ซ่อนแท็บสแกนสำหรับแอดมินโดยสมบูรณ์
           tabBarIcon: ({ color, focused }) => (
             <View
@@ -66,8 +78,8 @@ export default function TabLayout() {
                 height: 54,
                 borderRadius: 27,
                 backgroundColor: focused ? colors.tint : colors.text,
-                justifyContent: 'center',
-                alignItems: 'center',
+                justifyContent: "center",
+                alignItems: "center",
                 marginTop: -15, // Floating center action button style
                 shadowColor: focused ? colors.tint : colors.text,
                 shadowOffset: { width: 0, height: 4 },
@@ -84,14 +96,17 @@ export default function TabLayout() {
       <Tabs.Screen
         name="recipes"
         options={{
-          title: 'เมนูอาหารแนะนำ',
-          tabBarLabel: 'สูตรอาหาร',
+          title: "เมนูอาหาร",
+          tabBarLabel: "สูตรอาหาร",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'restaurant' : 'restaurant-outline'} size={24} color={color} />
+            <Ionicons
+              name={focused ? "restaurant" : "restaurant-outline"}
+              size={24}
+              color={color}
+            />
           ),
         }}
       />
     </Tabs>
   );
 }
-

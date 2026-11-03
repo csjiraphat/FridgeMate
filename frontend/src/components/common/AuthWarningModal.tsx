@@ -1,8 +1,8 @@
-import React from 'react';
-import { StyleSheet, View, Text, Modal, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { ColorTheme } from '@/constants/Colors';
+import { ColorTheme } from "@/constants/Colors";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import React from "react";
+import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 
 interface AuthWarningModalProps {
   visible: boolean;
@@ -19,7 +19,7 @@ export const AuthWarningModal: React.FC<AuthWarningModalProps> = ({
 
   const handleLoginPress = () => {
     onClose();
-    router.push('/auth/login');
+    router.push("/auth/login");
   };
 
   return (
@@ -30,26 +30,48 @@ export const AuthWarningModal: React.FC<AuthWarningModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <View style={[styles.authWarningCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-          <Ionicons name="lock-closed-outline" size={44} color={colors.notification} style={styles.lockIcon} />
-          <Text style={[styles.authWarningTitle, { color: colors.text }]}>เฉพาะสมาชิกเท่านั้น 🔒</Text>
-          <Text style={[styles.authWarningSub, { color: colors.textMuted }]}>
-            กรุณาเข้าสู่ระบบเพื่อใช้งานระบบเมนูโปรดและบันทึกแชร์สูตรอาหารส่วนตัวของคุณ
+        <View
+          style={[
+            styles.authWarningCard,
+            {
+              backgroundColor: colors.cardBackground,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Ionicons
+            name="lock-closed-outline"
+            size={44}
+            color={colors.notification}
+            style={styles.lockIcon}
+          />
+          <Text style={[styles.authWarningTitle, { color: colors.text }]}>
+            เฉพาะสมาชิกเท่านั้น 🔒
           </Text>
-          
+          <Text style={[styles.authWarningSub, { color: colors.textMuted }]}>
+            กรุณาเข้าสู่ระบบเพื่อใช้งานระบบเมนูโปรดและบันทึกเพิ่มสูตรอาหารส่วนตัวของคุณ
+          </Text>
+
           <View style={styles.authWarningActions}>
             <Pressable
               style={[styles.authWarningBtn, { borderColor: colors.border }]}
               onPress={onClose}
             >
-              <Text style={[styles.btnText, { color: colors.text }]}>ภายหลัง</Text>
+              <Text style={[styles.btnText, { color: colors.text }]}>
+                ภายหลัง
+              </Text>
             </Pressable>
-            
+
             <Pressable
-              style={[styles.authWarningBtn, { backgroundColor: colors.tint, borderColor: colors.tint }]}
+              style={[
+                styles.authWarningBtn,
+                { backgroundColor: colors.tint, borderColor: colors.tint },
+              ]}
               onPress={handleLoginPress}
             >
-              <Text style={[styles.btnText, { color: '#FFF' }]}>เข้าสู่ระบบ</Text>
+              <Text style={[styles.btnText, { color: "#FFF" }]}>
+                เข้าสู่ระบบ
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -61,18 +83,18 @@ export const AuthWarningModal: React.FC<AuthWarningModalProps> = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(47, 62, 70, 0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(47, 62, 70, 0.4)",
+    justifyContent: "center",
+    alignItems: "center",
   },
   authWarningCard: {
-    width: '85%',
+    width: "85%",
     maxWidth: 320,
     borderWidth: 1.5,
     borderRadius: 24,
     padding: 24,
-    alignItems: 'center',
-    shadowColor: '#2F3E46',
+    alignItems: "center",
+    shadowColor: "#2F3E46",
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.1,
     shadowRadius: 16,
@@ -83,31 +105,31 @@ const styles = StyleSheet.create({
   },
   authWarningTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
+    fontWeight: "bold",
     marginBottom: 8,
   },
   authWarningSub: {
     fontSize: 12,
     lineHeight: 18,
-    textAlign: 'center',
+    textAlign: "center",
     marginBottom: 20,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   authWarningActions: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 12,
-    width: '100%',
+    width: "100%",
   },
   authWarningBtn: {
     flex: 1,
     height: 44,
     borderRadius: 12,
     borderWidth: 1.5,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   btnText: {
     fontSize: 13,
-    fontWeight: 'bold',
+    fontWeight: "bold",
   },
 });

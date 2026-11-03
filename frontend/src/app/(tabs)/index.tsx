@@ -16,7 +16,8 @@ import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { AuditLog } from '@/services/api';
+import { AuditCategory } from '@/services/api';
+import { auditCategoryLabels, getLogCategory, getLogActor, getLogTarget, getLogRiskLevel, isHighRiskSecurityLog } from '@/utils/auditLogs';
 
 // Modular Components
 import { SearchBar } from '@/components/common/SearchBar';
@@ -66,6 +67,7 @@ export default function InventoryScreen() {
 
   // Admin Audit Logs search/filter/sort state
   const [logSearch, setLogSearch] = useState('');
+  const [logCategoryFilter, setLogCategoryFilter] = useState<'all' | AuditCategory>('all');
   const [logRiskFilter, setLogRiskFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all');
   const [logDateFilter, setLogDateFilter] = useState<'all' | 'today' | '3days' | '7days' | '30days'>('all');
   const [logHighRiskOnly, setLogHighRiskOnly] = useState(false);
@@ -147,58 +149,35 @@ export default function InventoryScreen() {
     return result;
   }, [adminUsers, userSearch, userFilter, userSort]);
 
-  // Helper to extract email associated with a log
-  const extractLogEmail = useCallback((log: AuditLog): string => {
-    if (log.action === 'SUSPICIOUS_AI_USAGE') {
-      const match = log.details.match(/\(([^)]+)\)/);
-      if (match && match[1]) return match[1];
-    }
-    if (log.admin_email && log.admin_email !== 'system@fridgemate.com' && log.admin_email !== 'SYSTEM') {
-      return log.admin_email;
-    }
-    const emailRegex = /([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9._-]+)/;
-    const match = log.details.match(emailRegex);
-    return match ? match[1] : '';
-  }, []);
-
-  // Helper to compute risk level for a log entry
-  const getLogRiskLevel = useCallback((action: string): 'HIGH' | 'MEDIUM' | 'LOW' => {
-    const act = action.toUpperCase();
-    if (act.includes('SUSPICIOUS') || act.includes('BAN') || act.includes('DELETE_USER') || act.includes('LOCKOUT') || act.includes('SPAM')) {
-      return 'HIGH';
-    }
-    if (act.includes('DELETE_RECIPE') || act.includes('TOGGLE_RECIPE') || act.includes('TEMP_PASSWORD')) {
-      return 'MEDIUM';
-    }
-    return 'LOW';
-  }, []);
-
   // Identify high-risk individuals (who have triggered HIGH risk actions)
   const highRiskEmails = useMemo(() => {
     const set = new Set<string>();
     adminAuditLogs.forEach(log => {
-      if (getLogRiskLevel(log.action) === 'HIGH') {
-        const email = extractLogEmail(log);
+      if (isHighRiskSecurityLog(log)) {
+        const email = getLogTarget(log);
         if (email) set.add(email.toLowerCase().trim());
       }
     });
     return set;
-  }, [adminAuditLogs, getLogRiskLevel, extractLogEmail]);
+  }, [adminAuditLogs]);
 
   // Processed and filtered audit logs
   const processedAuditLogs = useMemo(() => {
     let result = [...adminAuditLogs];
+    if (logCategoryFilter !== 'all') {
+      result = result.filter(log => getLogCategory(log) === logCategoryFilter);
+    }
 
     // 1. Risk Level Filter
     if (logRiskFilter !== 'all') {
-      result = result.filter(log => getLogRiskLevel(log.action).toLowerCase() === logRiskFilter);
+      result = result.filter(log => getLogRiskLevel(log).toLowerCase() === logRiskFilter);
     }
 
     // 2. High-Risk Individuals Filter
     if (logHighRiskOnly) {
       result = result.filter(log => {
-        const email = extractLogEmail(log);
-        return email ? highRiskEmails.has(email.toLowerCase().trim()) : false;
+        const email = getLogTarget(log);
+        return getLogCategory(log) === 'SECURITY' && !!email && highRiskEmails.has(email.toLowerCase().trim());
       });
     }
 
@@ -224,7 +203,7 @@ export default function InventoryScreen() {
     // 3.5. Specific User Email Filter
     if (logUserEmailFilter) {
       result = result.filter(log => {
-        const email = extractLogEmail(log);
+        const email = getLogTarget(log);
         return email ? email.toLowerCase().trim() === logUserEmailFilter.toLowerCase().trim() : false;
       });
     }
@@ -235,7 +214,8 @@ export default function InventoryScreen() {
       result = result.filter(log => 
         log.details.toLowerCase().includes(q) ||
         log.action.toLowerCase().includes(q) ||
-        log.admin_email.toLowerCase().includes(q)
+        getLogActor(log).toLowerCase().includes(q) ||
+        getLogTarget(log).toLowerCase().includes(q)
       );
     }
 
@@ -247,7 +227,7 @@ export default function InventoryScreen() {
     });
 
     return result;
-  }, [adminAuditLogs, logRiskFilter, logHighRiskOnly, logDateFilter, logUserEmailFilter, logSearch, logSort, getLogRiskLevel, extractLogEmail, highRiskEmails]);
+  }, [adminAuditLogs, logCategoryFilter, logRiskFilter, logHighRiskOnly, logDateFilter, logUserEmailFilter, logSearch, logSort, highRiskEmails]);
 
   // Audit logs stats overview
   const logStats = useMemo(() => {
@@ -256,27 +236,25 @@ export default function InventoryScreen() {
     let medium = 0;
     let low = 0;
     adminAuditLogs.forEach(log => {
-      const level = getLogRiskLevel(log.action);
+      const level = getLogRiskLevel(log);
       if (level === 'HIGH') high++;
       else if (level === 'MEDIUM') medium++;
-      else low++;
+      else if (level === 'LOW') low++;
     });
     return { total, high, medium, low };
-  }, [adminAuditLogs, getLogRiskLevel]);
+  }, [adminAuditLogs]);
 
   // Aggregate high-risk user statistics
   const highRiskUsersStats = useMemo(() => {
     const map = new Map<string, { email: string; count: number; name: string }>();
     adminAuditLogs.forEach(log => {
-      if (getLogRiskLevel(log.action) === 'HIGH') {
-        const email = extractLogEmail(log);
+      if (isHighRiskSecurityLog(log)) {
+        const email = getLogTarget(log);
         if (email) {
           const key = email.toLowerCase().trim();
           
-          // Attempt to extract display name or use prefix
-          const nameRegex = /ผู้ใช้งาน ([^(]+)/;
-          const nameMatch = log.details.match(nameRegex);
-          const userName = nameMatch ? nameMatch[1].trim() : email.split('@')[0];
+          const knownUser = adminUsers.find(u => u.email.toLowerCase() === key);
+          const userName = knownUser?.name || email.split('@')[0];
           
           const existing = map.get(key);
           if (existing) {
@@ -288,7 +266,7 @@ export default function InventoryScreen() {
       }
     });
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [adminAuditLogs, getLogRiskLevel, extractLogEmail]);
+  }, [adminAuditLogs, adminUsers]);
 
   // Filtered ingredients
   const filteredIngredients = useMemo(() => {
@@ -781,6 +759,10 @@ export default function InventoryScreen() {
                 </View>
               </View>
 
+              <Text style={{ color: colors.textMuted, paddingHorizontal: 20, fontSize: 11 }}>
+                สถิติจาก {logStats.total} บันทึกที่โหลดล่าสุด · ความเสี่ยงนับเฉพาะเหตุการณ์ความปลอดภัย
+              </Text>
+
               {/* Search & Risk Filter */}
               <View style={[styles.adminSearchContainer]}>
                 <TextInput
@@ -791,9 +773,29 @@ export default function InventoryScreen() {
                   onChangeText={setLogSearch}
                 />
                 
+                {/* Event categories separate moderation from account security. */}
+                <View style={[styles.filterSortRow, { marginTop: 8 }]}>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted }}>ประเภท:</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
+                    {(['all', ...Object.keys(auditCategoryLabels)] as ('all' | AuditCategory)[]).map(category => (
+                      <Pressable key={category} onPress={() => {
+                        setLogCategoryFilter(category);
+                        setLogRiskFilter('all');
+                        setLogHighRiskOnly(false);
+                        setLogUserEmailFilter(null);
+                      }} style={[styles.chip, { borderColor: colors.border },
+                        logCategoryFilter === category && [styles.chipActive, { backgroundColor: colors.tint }]]}>
+                        <Text style={[styles.chipText, { color: logCategoryFilter === category ? '#FFF' : colors.text }]}>
+                          {category === 'all' ? 'ทั้งหมด' : auditCategoryLabels[category]}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+
                 {/* Risk Level Filters */}
                 <View style={[styles.filterSortRow, { marginTop: 8 }]}>
-                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, width: 85 }}>ความรุนแรง:</Text>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, width: 85 }}>เสี่ยงบัญชี:</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterChips}>
                     {(['all', 'high', 'medium', 'low'] as const).map((riskOpt) => {
                       const label = riskOpt === 'all' ? 'ทั้งหมด' : 
@@ -809,7 +811,10 @@ export default function InventoryScreen() {
                       return (
                         <Pressable
                           key={riskOpt}
-                          onPress={() => setLogRiskFilter(riskOpt)}
+                          onPress={() => {
+                            setLogRiskFilter(riskOpt);
+                            if (riskOpt !== 'all') setLogCategoryFilter('SECURITY');
+                          }}
                           style={[
                             styles.chip,
                             { borderColor: colors.border },
@@ -858,10 +863,13 @@ export default function InventoryScreen() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingHorizontal: 4 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Ionicons name="alert-circle" size={16} color={logHighRiskOnly ? colors.notification : colors.textMuted} />
-                    <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.text }}>กรองเฉพาะบุคคลกลุ่มเสี่ยงสูง (Spam/Abuse)</Text>
+                    <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.text }}>เฉพาะบัญชีที่มีเหตุการณ์เสี่ยงสูง</Text>
                   </View>
                   <Pressable 
-                    onPress={() => setLogHighRiskOnly(!logHighRiskOnly)}
+                    onPress={() => {
+                      setLogHighRiskOnly(!logHighRiskOnly);
+                      if (!logHighRiskOnly) setLogCategoryFilter('SECURITY');
+                    }}
                     style={{
                       width: 44,
                       height: 24,
@@ -880,7 +888,7 @@ export default function InventoryScreen() {
                 {highRiskUsersStats.length > 0 && (
                   <View style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: colors.border + '40', paddingTop: 12 }}>
                     <Text style={{ fontSize: 11, fontWeight: 'bold', color: colors.textMuted, marginBottom: 8 }}>
-                      ผู้ใช้กลุ่มเสี่ยงสูง (แตะเพื่อกรองดูประวัติ):
+                      บัญชีที่มีเหตุการณ์เสี่ยงสูง (แตะเพื่อดูประวัติ):
                     </Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 4 }}>
                       {highRiskUsersStats.map((item) => {
@@ -888,7 +896,11 @@ export default function InventoryScreen() {
                         return (
                           <Pressable
                             key={item.email}
-                            onPress={() => setLogUserEmailFilter(isSelected ? null : item.email)}
+                            onPress={() => {
+                              setLogUserEmailFilter(isSelected ? null : item.email);
+                              setLogCategoryFilter('SECURITY');
+                              setLogRiskFilter('all');
+                            }}
                             style={[
                               styles.highRiskUserCard,
                               { 
@@ -962,11 +974,11 @@ export default function InventoryScreen() {
                 ) : (
                   processedAuditLogs.map((log) => {
                     const iconCfg = getLogIconConfig(log.action);
-                    const risk = getLogRiskLevel(log.action);
+                    const risk = getLogRiskLevel(log);
                     
                     let riskColor = colors.textMuted;
                     let riskBg = colors.border + '30';
-                    let riskText = 'เสี่ยงต่ำ';
+                    let riskText = risk === 'NONE' ? auditCategoryLabels[getLogCategory(log)] : 'เสี่ยงต่ำ';
                     if (risk === 'HIGH') {
                       riskColor = colors.notification;
                       riskBg = colors.notification + '12';
@@ -977,8 +989,8 @@ export default function InventoryScreen() {
                       riskText = 'ปานกลาง ⚠️';
                     }
 
-                    const targetEmail = extractLogEmail(log);
-                    const isSpammer = targetEmail && highRiskEmails.has(targetEmail.toLowerCase().trim());
+                    const targetEmail = getLogTarget(log);
+                    const isSpammer = getLogCategory(log) === 'SECURITY' && targetEmail && highRiskEmails.has(targetEmail.toLowerCase().trim());
 
                     return (
                       <View 
@@ -1002,7 +1014,7 @@ export default function InventoryScreen() {
                             </View>
                             {isSpammer && (
                               <View style={[styles.statusBadge, { backgroundColor: '#FFD166' }]}>
-                                <Text style={[styles.statusBadgeText, { color: '#2F3E46' }]}>กลุ่มเสี่ยงสูง</Text>
+                                <Text style={[styles.statusBadgeText, { color: '#2F3E46' }]}>มีเหตุการณ์เสี่ยงสูง</Text>
                               </View>
                             )}
                           </View>
@@ -1016,8 +1028,9 @@ export default function InventoryScreen() {
                         </Text>
                         
                         <View style={[styles.logMeta, { borderTopWidth: 1, borderTopColor: colors.border + '40', paddingTop: 6, marginTop: 4 }]}>
-                          <Text style={[styles.logActor, { color: colors.tint, fontSize: 10 }]}>
-                            เป้าหมาย: {targetEmail || 'ระบบ'}
+                          <Text style={[styles.logActor, { color: colors.tint, fontSize: 10, flex: 1, flexShrink: 1 }]}>
+                            ผู้ดำเนินการ: {getLogActor(log)}{'\n'}
+                            บัญชีที่เกี่ยวข้อง: {targetEmail || 'ไม่ระบุ/ไม่เกี่ยวกับบัญชี'}
                           </Text>
                           <Text style={[styles.logTime, { color: colors.textMuted, fontSize: 10 }]}>
                             {formatLogTime(log.created_at)}

@@ -36,6 +36,8 @@ function load(relative, mocks = {}, globals = {}) {
   const requireMock = name => {
     if (name in mocks) return mocks[name];
     if (name.startsWith('@/utils/')) return load(`frontend/src/utils/${name.slice('@/utils/'.length)}.ts`, mocks);
+    if (name === '@/constants/Scanner') return load('frontend/src/constants/Scanner.ts', mocks, globals);
+    if (name === '@/components/common/LoginRequiredNotice') return load('frontend/src/components/common/LoginRequiredNotice.tsx', mocks, globals);
     if (name.startsWith('.') && name.endsWith('.json')) {
       return JSON.parse(fs.readFileSync(overlay(path.resolve(root, path.dirname(relative), name)), 'utf8'));
     }
@@ -48,7 +50,8 @@ function harness(overrides = {}) {
   const slots = [];
   let cursor = 0;
   let cleanup;
-  const calls = { local: [], off: [], ai: [], saved: [], routes: [] };
+  const calls = { local: [], off: [], ai: [], saved: [], routes: [], picker: 0, images: 0 };
+  let currentUser = overrides.user === undefined ? { id: 'member-test', role: 'user' } : overrides.user;
   const product = { name: 'นมทดสอบ', category: 'Dairy', quantity: 1, unit: 'กล่อง', expiryDate: '2026-11-12' };
   const mocks = {
     react: {
@@ -65,20 +68,21 @@ function harness(overrides = {}) {
       useEffect(effect) { const index = cursor++; if (!(index in slots)) { slots[index] = true; cleanup = effect(); } },
     },
     'expo-router': { useRouter: () => ({ push: route => calls.routes.push(route) }) },
-    'expo-image-picker': { launchImageLibraryAsync: overrides.picker || (async () => ({ canceled: false, assets: [{ uri: 'file://test.png' }] })) },
+    'expo-image-picker': { launchImageLibraryAsync: async () => { calls.picker++; return overrides.picker ? overrides.picker() : { canceled: false, assets: [{ uri: 'file://test.png' }] }; } },
     '@/services/api': { api: {
-      scanImageForQR: overrides.decode || (async () => 'qr-milk-123'),
+      scanImageForQR: async (...args) => { calls.images++; return overrides.decode ? overrides.decode(...args) : 'qr-milk-123'; },
       lookupBarcodeWithGemini: async code => { calls.ai.push(code); return overrides.ai?.(code) ?? product; },
     } },
     '@/services/barcodeService': { fetchProductFromOpenFoodFacts: async code => { calls.off.push(code); return overrides.off?.(code) ?? product; } },
     '@/services/localBarcodeCatalog': load('frontend/src/services/localBarcodeCatalog.ts'),
     '@/store/FridgeStore': { useFridge: () => ({
+      user: currentUser,
       qrLookup: async code => { calls.local.push(code); return overrides.local ? overrides.local(code) : product; },
       addIngredient: async item => { calls.saved.push(item); },
     }) },
   };
   const { useIngredientScanner } = load('frontend/src/hooks/useIngredientScanner.ts', mocks);
-  return { calls, product, render() { cursor = 0; return useIngredientScanner(); }, unmount() { cleanup?.(); } };
+  return { calls, product, render() { cursor = 0; return useIngredientScanner(); }, setUser(user) { currentUser = user; }, unmount() { cleanup?.(); } };
 }
 async function verifyHook() {
   const gallery = harness();
@@ -209,13 +213,17 @@ function verifyDecoder() {
 }
 function verifyPermissionUI() {
   const palette = new Proxy({ status: { fresh: '#000' } }, { get: (target, key) => target[key] || '#000' });
-  const node = (type, props) => ({ type, props });
+  const node = (type, props) => typeof type === 'function' ? type(props) : ({ type, props });
   let isScanning = true;
   let focused = false;
+  let user = { id: 'member-test', role: 'user' };
+  let permissionReads = 0;
+  let scannerReads = 0;
+  const routes = [];
   const screen = load('frontend/src/app/(tabs)/scan.tsx', {
     react: { useCallback: fn => fn, useEffect() {}, useRef: value => ({ current: value }), useState: () => [focused, () => {}] },
     'react/jsx-runtime': { jsx: node, jsxs: node },
-    'expo-router': { useFocusEffect() {} },
+    'expo-router': { useFocusEffect() {}, useRouter: () => ({ push: route => routes.push(route) }) },
     '@expo/vector-icons': { Ionicons: 'Icon' },
     'react-native': {
       ActivityIndicator: 'Loading', Animated: { Value: class { interpolate() {} }, View: 'Animation' },
@@ -223,11 +231,12 @@ function verifyPermissionUI() {
       StyleSheet: { create: value => value, absoluteFill: {} }, Text: 'Text', TextInput: 'Input',
       useColorScheme: () => 'light', View: 'View', ScrollView: 'Scroll',
     },
-    'expo-camera': { CameraView: 'Camera', useCameraPermissions: () => [{ granted: false, canAskAgain: true }, () => {}] },
+    'expo-camera': { CameraView: 'Camera', useCameraPermissions: () => { permissionReads++; return [{ granted: false, canAskAgain: true }, () => {}]; } },
     '@/constants/Colors': { Colors: { light: palette } },
-    '@/constants/Scanner': { QR_PRESETS: [], SCAN_FORMATS: [] },
+    '@/constants/Scanner': load('frontend/src/constants/Scanner.ts'),
+    '@/store/FridgeStore': { useFridge: () => ({ user }) },
     '@/components/fridge/CategorySelector': { CATEGORY_MAP: {} },
-    '@/hooks/useIngredientScanner': { useIngredientScanner: () => ({ isScanning, scannedResult: {}, isManualMode: false, editName: '', editExpiryDate: '', manualBarcodeInput: '' }) },
+    '@/hooks/useIngredientScanner': { useIngredientScanner: () => { scannerReads++; return { isScanning, scannedResult: {}, isManualMode: false, editName: '', editExpiryDate: '', manualBarcodeInput: '' }; } },
   }, { __DEV__: false });
   const texts = tree => {
     if (typeof tree === 'string') return tree;
@@ -239,6 +248,28 @@ function verifyPermissionUI() {
   assert.ok(texts(screen.default()).includes('สแกนวัตถุดิบสำเร็จ!'));
   assert.ok(!texts(screen.default()).includes('ต้องการสิทธิ์เข้าถึงกล้องถ่ายภาพ'));
   console.log('PASS denied camera permission still allows manual entry and result editor');
+  user = null;
+  const previousPermissions = permissionReads;
+  const previousScanners = scannerReads;
+  const locked = screen.default();
+  assert.ok(texts(locked).includes('กรุณาเข้าสู่ระบบก่อนใช้งาน'));
+  assert.ok(!texts(locked).includes('พิมพ์บาร์โค้ดหรือเพิ่มสินค้าเอง'));
+  assert.ok(!texts(locked).includes('สแกนวัตถุดิบสำเร็จ!'));
+  assert.equal(permissionReads, previousPermissions);
+  assert.equal(scannerReads, previousScanners);
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
+  const login = nodes(locked).find(item => item.props.accessibilityRole === 'button');
+  assert.ok(login);
+  login.props.onPress();
+  assert.deepEqual(routes, ['/auth/login']);
+  user = { id: 'member-after-login', role: 'user' };
+  isScanning = true;
+  assert.ok(texts(screen.default()).includes('พิมพ์บาร์โค้ดหรือเพิ่มสินค้าเอง'));
+  assert.equal(permissionReads, previousPermissions + 1);
+  user = null;
+  assert.ok(texts(screen.default()).includes('กรุณาเข้าสู่ระบบก่อนใช้งาน'));
+  assert.equal(permissionReads, previousPermissions + 1);
+  console.log('PASS guest scan route shows login notice without camera/scanner hooks, login button works, and access follows login/logout');
 }
 async function verifyUpload() {
   let platform = 'web';
@@ -339,6 +370,51 @@ async function verifyLocalCatalog() {
   }
   console.log('PASS both reported barcodes load from catalog without network and require the package expiry date before saving');
 }
+async function verifyMemberAccess() {
+  const guest = harness({ user: null });
+  let state = guest.render();
+  state.handleManualEntry();
+  await state.handleBarcodeScanned({ type: 'ean13', data: '8851132900414' });
+  await state.handleBarcodeScanned({ type: 'manual_barcode', data: '8850653798951' });
+  await state.handleBarcodeScanned({ type: 'simulated', data: 'qr-milk-123' });
+  await state.handleChooseImage();
+  state.setEditName('สินค้า');
+  state.setEditExpiryDate('2026-11-12');
+  await guest.render().handleSaveScannedItem();
+  assert.equal(guest.calls.local.length + guest.calls.off.length + guest.calls.ai.length + guest.calls.saved.length + guest.calls.picker + guest.calls.images, 0);
+  assert.equal(guest.render().scannedResult, null);
+  assert.equal(guest.render().isManualMode, false);
+  assert.ok(guest.render().errorMsg.includes('เข้าสู่ระบบ'));
+  guest.setUser({ id: 'member-after-login', role: 'user' });
+  await guest.render().handleBarcodeScanned({ type: 'ean13', data: '8851132900414' });
+  assert.ok(guest.render().scannedResult);
+  const staleSave = guest.render().handleSaveScannedItem;
+  guest.setUser(null);
+  guest.render();
+  await staleSave();
+  assert.equal(guest.calls.saved.length, 0);
+
+  let releaseLookup;
+  const pending = harness({ local: () => new Promise(resolve => { releaseLookup = resolve; }) });
+  const operation = pending.render().handleBarcodeScanned({ type: 'qr', data: 'qr-milk-123' });
+  await Promise.resolve();
+  pending.setUser(null);
+  pending.render();
+  releaseLookup(pending.product);
+  await operation;
+  assert.equal(pending.render().scannedResult, null);
+  assert.equal(pending.calls.off.length + pending.calls.ai.length, 0);
+
+  let releasePicker;
+  const gallery = harness({ picker: () => new Promise(resolve => { releasePicker = resolve; }) });
+  const picking = gallery.render().handleChooseImage();
+  gallery.setUser(null);
+  gallery.render();
+  releasePicker({ canceled: false, assets: [{ uri: 'file://test.png' }] });
+  await picking;
+  assert.equal(gallery.calls.images, 0);
+  console.log('PASS guests cannot scan, select images, lookup, or save; pending lookups and gallery selections are ignored after logout');
+}
 (async () => {
   if (!process.argv.includes('--runtime')) {
     typecheck('frontend');
@@ -350,5 +426,6 @@ async function verifyLocalCatalog() {
   await verifyUpload();
   await verifyOpenFoodFacts();
   await verifyLocalCatalog();
+  await verifyMemberAccess();
 })().catch(error => { console.error(error); process.exitCode = 1; });
 

@@ -81,7 +81,8 @@ router.post('/login', async (req: Request, res: Response) => {
     await db.addAuditLog(
       'system@fridgemate.com',
       'LOGIN_SPAM_LIMIT',
-      `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีผู้ใช้งานที่ถูกล็อก ${email} พยายามเข้าใช้งาน (เวลารอคงเหลือ ${timeString})`
+      `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีผู้ใช้งานที่ถูกล็อก ${email} พยายามเข้าใช้งาน (เวลารอคงเหลือ ${timeString})`,
+      emailKey
     );
 
     return res.status(429).json({
@@ -101,13 +102,15 @@ router.post('/login', async (req: Request, res: Response) => {
         await db.addAuditLog(
           'system@fridgemate.com',
           'LOGIN_LOCKOUT',
-          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${email} กรอกข้อมูลผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`
+          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${email} กรอกข้อมูลผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`,
+          emailKey
         );
       } else {
         await db.addAuditLog(
           'system@fridgemate.com',
           'LOGIN_FAILED',
-          `ความพยายามเข้าสู่ระบบล้มเหลว: ไม่พบอีเมลผู้ใช้งาน ${email} ในระบบ (ครั้งที่ ${tracker.failedAttempts}/5)`
+          `ความพยายามเข้าสู่ระบบล้มเหลว: ไม่พบอีเมลผู้ใช้งาน ${email} ในระบบ (ครั้งที่ ${tracker.failedAttempts}/5)`,
+          emailKey
         );
       }
       loginTracker.set(emailKey, tracker);
@@ -120,7 +123,8 @@ router.post('/login', async (req: Request, res: Response) => {
       await db.addAuditLog(
         user.email,
         'LOGIN_BANNED',
-        `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีที่ถูกระงับการใช้งาน ${user.name} (${user.email}) พยายามเข้าใช้งานระบบ`
+        `ความพยายามเข้าสู่ระบบถูกปฏิเสธ: บัญชีที่ถูกระงับการใช้งาน ${user.name} (${user.email}) พยายามเข้าใช้งานระบบ`,
+        emailKey
       );
       return res.status(403).json({ success: false, error: 'บัญชีผู้ใช้นี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' });
     }
@@ -136,13 +140,15 @@ router.post('/login', async (req: Request, res: Response) => {
         await db.addAuditLog(
           'system@fridgemate.com',
           'LOGIN_LOCKOUT',
-          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${user.email} ป้อนรหัสผ่านผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`
+          `ตรวจพบพฤติกรรมน่าสงสัย: บัญชีผู้ใช้งาน ${user.email} ป้อนรหัสผ่านผิดติดต่อกันครบ 5 ครั้ง ถูกล็อกการเข้าใช้งานเป็นเวลา 15 นาที`,
+          emailKey
         );
       } else {
         await db.addAuditLog(
           user.email,
           'LOGIN_FAILED',
-          `ความพยายามเข้าสู่ระบบล้มเหลว: บัญชีผู้ใช้งาน ${user.name} (${user.email}) ป้อนรหัสผ่านไม่ถูกต้อง (ครั้งที่ ${tracker.failedAttempts}/5)`
+          `ความพยายามเข้าสู่ระบบล้มเหลว: บัญชีผู้ใช้งาน ${user.name} (${user.email}) ป้อนรหัสผ่านไม่ถูกต้อง (ครั้งที่ ${tracker.failedAttempts}/5)`,
+          emailKey
         );
       }
       loginTracker.set(emailKey, tracker);
@@ -158,13 +164,15 @@ router.post('/login', async (req: Request, res: Response) => {
       await db.addAuditLog(
         user.email,
         'TEMP_PASSWORD_LOGIN',
-        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จด้วยรหัสผ่านชั่วคราว`
+        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จด้วยรหัสผ่านชั่วคราว`,
+        emailKey
       );
     } else {
       await db.addAuditLog(
         user.email,
         'USER_LOGIN',
-        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จ`
+        `ผู้ใช้งาน ${user.name} (${user.email}) เข้าสู่ระบบสำเร็จ`,
+        emailKey
       );
     }
 
@@ -391,7 +399,8 @@ router.post('/admin/users/:id/ban', async (req: Request, res: Response) => {
       await db.addAuditLog(
         adminUser.email,
         isBanned ? 'BAN_USER' : 'UNBAN_USER',
-        `${isBanned ? 'ระงับ' : 'ปลดระงับ'}การใช้งานผู้ใช้: ${targetUser.email} (${targetUser.name})`
+        `${isBanned ? 'ระงับ' : 'ปลดระงับ'}การใช้งานผู้ใช้: ${targetUser.email} (${targetUser.name})`,
+        targetUser.email
       );
     }
 
@@ -420,7 +429,8 @@ router.delete('/admin/users/:id', async (req: Request, res: Response) => {
       await db.addAuditLog(
         adminUser.email,
         'DELETE_USER',
-        `ลบผู้ใช้งานถาวรพร้อมล้างข้อมูลในตู้เย็น: ${targetUser.email} (${targetUser.name})`
+        `ลบผู้ใช้งานถาวรพร้อมล้างข้อมูลในตู้เย็น: ${targetUser.email} (${targetUser.name})`,
+        targetUser.email
       );
     }
 

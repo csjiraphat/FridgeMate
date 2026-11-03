@@ -62,9 +62,15 @@ export interface Recipe {
   updated_at?: string;
 }
 
+export type AuditCategory = 'ADMIN_ACTIVITY' | 'SECURITY' | 'USAGE' | 'USER_ACTIVITY';
+
 export interface AuditLog {
   id: string;
   admin_email: string;
+  actor_email?: string;
+  target_email?: string | null;
+  category?: AuditCategory;
+  severity?: 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE';
   action: string;
   details: string;
   created_at: string;

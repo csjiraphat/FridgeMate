@@ -745,7 +745,8 @@ router.post("/ai-quick-recommend", async (req: Request, res: Response) => {
       await db.addAuditLog(
         "system@fridgemate.com",
         "SUSPICIOUS_AI_USAGE_IP",
-        `ตรวจพบพฤติกรรมสับเปลี่ยนบัญชีเพื่อหลีกเลี่ยงลิมิต: IP Hash ${ipHash.substring(0, 10)}... พยายามใช้ AI Chef เกินโควตาจำกัดประจำวัน (โควตา 5 ครั้ง/วัน, ปัจจุบันใช้งานแล้ว ${todayUsageByIp} ครั้ง)`,
+        `คำขอ AI Chef ถูกปฏิเสธเนื่องจากเครือข่ายใช้โควตาประจำวันครบแล้ว: IP Hash ${ipHash.substring(0, 10)}... (โควตา ${DAILY_AI_LIMIT} ครั้ง/วัน, ใช้งานแล้ว ${todayUsageByIp} ครั้ง)`,
+        user.email,
       );
 
       return res.status(429).json({
@@ -761,7 +762,8 @@ router.post("/ai-quick-recommend", async (req: Request, res: Response) => {
       await db.addAuditLog(
         "system@fridgemate.com",
         "SUSPICIOUS_AI_USAGE",
-        `ผู้ใช้งาน ${user.name} (${user.email}) พยายามกดปรุงเมนูด่วนด้วย AI เกินโควตาจำกัดประจำวัน (โควตา 5 ครั้ง/วัน, พยายามเข้าใช้งานครั้งที่ ${todayUsage + 1})`,
+        `ผู้ใช้งาน ${user.name} (${user.email}) พยายามกดปรุงเมนูด่วนด้วย AI เกินโควตาจำกัดประจำวัน (โควตา ${DAILY_AI_LIMIT} ครั้ง/วัน, ใช้งานสำเร็จแล้ว ${todayUsage} ครั้ง)`,
+        user.email,
       );
 
       return res.status(429).json({

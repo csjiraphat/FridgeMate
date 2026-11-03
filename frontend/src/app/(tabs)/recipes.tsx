@@ -45,7 +45,9 @@ export default function RecipesScreen() {
   >("all");
   const [disabledRecipes, setDisabledRecipes] = useState<Recipe[]>([]);
   const [isDisabledLoading, setIsDisabledLoading] = useState(false);
-  const [disabledLoadError, setDisabledLoadError] = useState<string | null>(null);
+  const [disabledLoadError, setDisabledLoadError] = useState<string | null>(
+    null,
+  );
 
   // Modal display states
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
@@ -61,7 +63,9 @@ export default function RecipesScreen() {
       const disabled = await api.adminGetDisabledRecipes(user.id);
       setDisabledRecipes(disabled);
     } catch (error: any) {
-      setDisabledLoadError(error?.message || "โหลดรายการสูตรที่ปิดใช้งานไม่สำเร็จ");
+      setDisabledLoadError(
+        error?.message || "โหลดรายการสูตรที่ปิดใช้งานไม่สำเร็จ",
+      );
     } finally {
       setIsDisabledLoading(false);
     }
@@ -130,7 +134,14 @@ export default function RecipesScreen() {
     }
 
     return filtered;
-  }, [recipes, disabledRecipes, activeSubTab, searchQuery, originFilter, user?.role]);
+  }, [
+    recipes,
+    disabledRecipes,
+    activeSubTab,
+    searchQuery,
+    originFilter,
+    user?.role,
+  ]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -257,11 +268,13 @@ export default function RecipesScreen() {
           <View style={styles.emptyState}>
             <Text style={{ fontSize: 48, marginBottom: 12 }}>🍳</Text>
             <Text style={[styles.emptyText, { color: colors.text }]}>
-              {disabledLoadError && user?.role === "admin" && originFilter === "personal"
+              {disabledLoadError &&
+              user?.role === "admin" &&
+              originFilter === "personal"
                 ? "โหลดรายการสูตรอาหารไม่สำเร็จ"
                 : activeSubTab === "favorite"
-                ? "ไม่มีรายการเมนูโปรด"
-                : "ไม่พบรายการสูตรอาหาร"}
+                  ? "ไม่มีรายการเมนูโปรด"
+                  : "ไม่พบรายการสูตรอาหาร"}
             </Text>
             <Text
               style={{
@@ -271,13 +284,15 @@ export default function RecipesScreen() {
                 textAlign: "center",
               }}
             >
-              {disabledLoadError && user?.role === "admin" && originFilter === "personal"
+              {disabledLoadError &&
+              user?.role === "admin" &&
+              originFilter === "personal"
                 ? disabledLoadError
                 : activeSubTab === "favorite"
-                ? "กดรูปหัวใจบนการ์ดเมนูเพื่อบันทึกรายการโปรดของคุณ"
-                : user?.role === "admin" && originFilter === "personal"
-                  ? "ยังไม่มีสูตรอาหารที่ปิดใช้งาน"
-                  : "ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล"}
+                  ? "กดรูปหัวใจบนการ์ดเมนูเพื่อบันทึกรายการโปรดของคุณ"
+                  : user?.role === "admin" && originFilter === "personal"
+                    ? "ยังไม่มีสูตรอาหารที่ปิดใช้งาน"
+                    : "ลองเพิ่มวัตถุดิบในตู้เย็นมากขึ้นเพื่อให้สูตรแสดงผล"}
             </Text>
           </View>
         ) : (
@@ -340,7 +355,7 @@ export default function RecipesScreen() {
           color="#FFF"
         />
         <Text style={styles.fabBtnText}>
-          {user?.role === "admin" ? "สร้างสูตรอาหารส่วนกลาง" : "แชร์สูตรอาหาร"}
+          {user?.role === "admin" ? "สร้างสูตรอาหารส่วนกลาง" : "เพิ่มสูตรอาหาร"}
         </Text>
       </Pressable>
 
