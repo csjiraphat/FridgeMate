@@ -12,6 +12,7 @@ const EXACT_MATCHES: Record<string, ParsedIngredient> = {
   จิ้นส้ม: { category: "Meat", unit: "ห่อ", expiryDays: 7 },
   ผักแคบ: { category: "Vegetables", unit: "กำ", expiryDays: 5 },
   ผักหละ: { category: "Vegetables", unit: "กำ", expiryDays: 4 },
+  ชะอม: { category: "Vegetables", unit: "กำ", expiryDays: 4 },
   มะเขือส้ม: { category: "Vegetables", unit: "ลูก", expiryDays: 7 },
   บะเต้า: { category: "Fruits", unit: "ลูก", expiryDays: 10 },
   น้ำพริกหนุ่ม: { category: "Pantry", unit: "กระปุก", expiryDays: 7 },
@@ -297,6 +298,13 @@ const RULES = [
   },
 ];
 
+export function findExactIngredient(name: string): ParsedIngredient | undefined {
+  const key = name.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(EXACT_MATCHES, key)) {
+    return { ...EXACT_MATCHES[key] };
+  }
+}
+
 export const parseFallback = (name: string): ParsedIngredient => {
   const normalized = name.trim().toLowerCase();
 
@@ -304,10 +312,12 @@ export const parseFallback = (name: string): ParsedIngredient => {
     return { category: "Pantry", unit: "ชิ้น", expiryDays: 5 };
   }
 
-  // 1. Try Exact Matches first
+  // 1. Check full names before trying variants.
+  const exactMatch = findExactIngredient(normalized);
+  if (exactMatch) return exactMatch;
+
   for (const [key, value] of Object.entries(EXACT_MATCHES)) {
     if (
-      normalized === key ||
       normalized.startsWith(key + " ") ||
       normalized.startsWith(key + "สด") ||
       normalized.endsWith(" " + key)

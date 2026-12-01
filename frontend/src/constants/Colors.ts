@@ -11,14 +11,17 @@
 export const Colors = {
   light: {
     text: '#2F3E46',            // Charcoal Slate
-    textMuted: '#8FADB0',       // Muted Sage
+    textMuted: '#516B70',
     background: '#F9F6F0',      // Cream ivory
     tint: '#C6A880',            // Warm Tan-Gold
-    tabIconDefault: '#8FADB0',  // Muted Sage
+    onTint: '#2F3E46',
+    tabIconDefault: '#516B70',
     tabIconSelected: '#C6A880', // Active Tan-Gold
     cardBackground: '#FFFFFF',  // Clean white for contrast
     border: '#EBE7DF',          // Soft warm border matching cream
     notification: '#E07A5F',    // Terracotta Expiry
+    onNotification: '#2B201C',
+    notificationText: '#923C2B',
     
     // Status indicators styled within the warm earthy theme
     status: {
@@ -32,14 +35,17 @@ export const Colors = {
   // Harmonized Dark mode matching the light theme elements
   dark: {
     text: '#F4EFE6',            // Warm off-white
-    textMuted: '#8FADB0',       // Muted Sage
+    textMuted: '#A9BFC1',
     background: '#2F3E46',      // Dark slate charcoal
     tint: '#C6A880',            // Warm Tan-Gold
-    tabIconDefault: '#617C7E',  // Darker slate sage
+    onTint: '#2F3E46',
+    tabIconDefault: '#A9BFC1',
     tabIconSelected: '#C6A880', // Active Tan-Gold
     cardBackground: '#394B53',  // Slate blue-gray cards
     border: '#455A63',          // Muted slate border
     notification: '#E07A5F',    // Terracotta Expiry
+    onNotification: '#2B201C',
+    notificationText: '#FFC0AD',
     
     status: {
       fresh: '#8FADB0',

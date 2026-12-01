@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { api } from '@/services/api';
-import { SCAN_LOGIN_NOTICE } from '@/constants/Scanner';
 import { lookupLocalBarcodeProduct } from '@/services/localBarcodeCatalog';
 import { fetchProductFromOpenFoodFacts, type OFFProductResult } from '@/services/barcodeService';
 import { useFridge } from '@/store/FridgeStore';
 import { defaultScanExpiry, validateScanForm } from '@/utils/scannerForm';
+import { formatThaiDateOnly } from '@/utils/localDate';
 
-type ScanResult = OFFProductResult & { barcode?: string; isUnknown?: boolean; isError?: boolean };
+type ScanScreen = 'camera' | 'barcode' | 'feedback' | 'form';
+type ScanFeedback = 'missing' | 'unavailable' | 'unreadable' | 'camera-error';
+type PendingAction = 'image' | 'lookup' | 'save';
+export type ConfirmedExpiry = { date: string; source: 'label' | 'estimate' };
 
 export function useIngredientScanner() {
   const { user, qrLookup, addIngredient } = useFridge();
@@ -17,164 +20,166 @@ export function useIngredientScanner() {
   const mounted = useRef(true);
   const currentUserId = useRef(user?.id ?? null);
   currentUserId.current = user?.id ?? null;
-  const [isScanning, setIsScanning] = useState(true);
-  const [scannedResult, setScannedResult] = useState<ScanResult | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+
+  const [screen, setScreen] = useState<ScanScreen>('camera');
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [feedback, setFeedback] = useState<ScanFeedback | null>(null);
+  const [decodedCode, setDecodedCode] = useState('');
+  const [isProductFound, setIsProductFound] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isManualMode, setIsManualMode] = useState(false);
   const [editName, setEditName] = useState('');
   const [editQty, setEditQty] = useState('1');
   const [editUnit, setEditUnit] = useState('ชิ้น');
-  const [editExpiryDate, setEditExpiryDate] = useState('');
   const [editCategory, setEditCategory] = useState('Pantry');
+  const [estimatedExpiry, setEstimatedExpiry] = useState('');
+  const [confirmedExpiry, setConfirmedExpiry] = useState<ConfirmedExpiry | null>(null);
   const [manualBarcodeInput, setManualBarcodeInput] = useState('');
-  const [isBarcodeSearching, setIsBarcodeSearching] = useState(false);
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
-  function isActiveMember(userId = currentUserId.current) {
-    return mounted.current && userId !== null && currentUserId.current === userId;
+  function isActiveMember(owner = currentUserId.current) {
+    return mounted.current && owner !== null && currentUserId.current === owner;
   }
 
-  function requireMember() {
-    if (isActiveMember()) return true;
-    if (mounted.current) setErrorMsg(SCAN_LOGIN_NOTICE.message);
-    return false;
+  function showForm(product: OFFProductResult | null) {
+    setIsProductFound(product !== null);
+    setEditName(product?.name ?? '');
+    setEditQty(String(product?.quantity ?? 1));
+    setEditUnit(product?.unit ?? 'ชิ้น');
+    setEditCategory(product?.category ?? 'Pantry');
+    const suggestion = product ? product.expiryDate : defaultScanExpiry();
+    setEstimatedExpiry(formatThaiDateOnly(suggestion) ? suggestion : '');
+    setConfirmedExpiry(null);
+    setErrorMsg(null);
+    setScreen('form');
   }
 
-  function showProduct(product: ScanResult, manual = false) {
-    if (!isActiveMember()) return;
-    setScannedResult(product);
-    setEditName(product.name);
-    setEditQty(String(product.quantity));
-    setEditUnit(product.unit);
-    setEditCategory(product.category);
-    setEditExpiryDate(product.expiryDate);
-    setIsManualMode(manual);
-    setIsScanning(false);
-    setManualBarcodeInput(manual ? product.barcode?.replace(/\D/g, '') || '' : '');
+  function showFeedback(result: ScanFeedback) {
+    setFeedback(result);
+    setScreen('feedback');
   }
 
-  function handleManualEntry(message?: unknown) {
-    if (!requireMember()) return;
-    showProduct({ name: '', category: 'Pantry', quantity: 1, unit: 'ชิ้น', expiryDate: defaultScanExpiry(), isUnknown: true }, true);
-    setErrorMsg(typeof message === 'string' ? message : null);
-  }
-
-  async function resolveProduct(rawCode: string) {
-    const owner = currentUserId.current;
-    if (!isActiveMember(owner)) return;
+  async function resolveProduct(rawCode: string, owner: string | null) {
     const code = rawCode.trim();
-    if (!code) throw new Error('ไม่พบข้อมูลในรหัส กรุณาสแกนใหม่');
-    let product: OFFProductResult | null = lookupLocalBarcodeProduct(code);
-    if (!product) {
-      try { product = await qrLookup(code); } catch { /* Unknown package: try product databases. */ }
+    setDecodedCode(code);
+    if (!code) {
+      showFeedback('unreadable');
+      return;
     }
+
+    setPending('lookup');
+    let lookupFailed = false;
+    async function tryLookup(lookup: () => Promise<OFFProductResult | null>) {
+      try {
+        return await lookup();
+      } catch {
+        lookupFailed = true;
+        return null;
+      }
+    }
+
+    let product = lookupLocalBarcodeProduct(code);
+    if (!product) product = await tryLookup(() => qrLookup(code));
     if (!isActiveMember(owner)) return;
     if (!product && /^\d{8,14}$/.test(code)) {
-      try { product = await fetchProductFromOpenFoodFacts(code); } catch { /* Try the existing lookup fallback. */ }
+      product = await tryLookup(() => fetchProductFromOpenFoodFacts(code));
       if (!isActiveMember(owner)) return;
-      if (!product) {
-        try { product = await api.lookupBarcodeWithGemini(code); } catch { /* Allow manual entry for an unknown product. */ }
-      }
+      if (!product) product = await tryLookup(() => api.lookupBarcodeWithGemini(code));
     }
     if (!isActiveMember(owner)) return;
-    if (product) {
-      showProduct(product);
-    } else {
-      showProduct({ name: '', category: 'Pantry', quantity: 1, unit: 'ชิ้น', expiryDate: defaultScanExpiry(), barcode: code, isUnknown: true }, true);
-      setErrorMsg(`อ่านรหัสได้แล้ว แต่ไม่พบข้อมูลสินค้า กรุณากรอกข้อมูลเอง (รหัส: ${code})`);
-    }
+
+    if (product) showForm(product);
+    else showFeedback(lookupFailed ? 'unavailable' : 'missing');
   }
 
-  async function runScan(task: () => Promise<string>, manual = false) {
-    if (!requireMember() || busy.current) return;
+  function finishOperation() {
+    busy.current = false;
+    if (mounted.current) setPending(null);
+  }
+
+  async function lookupCode(code: string) {
+    if (!isActiveMember() || busy.current) return;
     const owner = currentUserId.current;
     busy.current = true;
-    setIsLoading(true);
-    setIsBarcodeSearching(manual);
-    setErrorMsg(null);
-    setIsScanning(false);
     try {
-      const code = await task();
-      if (isActiveMember(owner)) await resolveProduct(code);
-    } catch (error) {
-      if (isActiveMember(owner)) handleManualEntry(error instanceof Error ? error.message : 'สแกนไม่สำเร็จ กรุณาพิมพ์บาร์โค้ดหรือกรอกข้อมูลเอง');
+      await resolveProduct(code, owner);
     } finally {
-      busy.current = false;
-      if (mounted.current) {
-        setIsLoading(false);
-        setIsBarcodeSearching(false);
-      }
+      finishOperation();
     }
   }
 
-  async function handleBarcodeScanned({ type, data }: { type: string; data: string }) {
-    if (!isScanning && type !== 'manual_barcode') return;
-    await runScan(async () => data, type === 'manual_barcode');
+  function handleBarcodeScanned({ data }: { data: string }) {
+    if (screen === 'camera') void lookupCode(data);
   }
 
   async function handleChooseImage() {
-    if (!requireMember() || busy.current) return;
+    if (!isActiveMember() || busy.current) return;
     const owner = currentUserId.current;
     busy.current = true;
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1 });
-      if (result.canceled || !result.assets?.[0] || !isActiveMember(owner)) return;
-      const asset = result.assets[0];
-      // The gallery already owns the lock. Decode and resolve within the same operation.
-      setIsLoading(true);
-      setErrorMsg(null);
-      setIsScanning(false);
+      const asset = result.assets?.[0];
+      if (result.canceled || !asset || !isActiveMember(owner)) return;
+      setDecodedCode('');
+      setPending('image');
       const code = await api.scanImageForQR(asset.uri, asset.file);
-      if (isActiveMember(owner)) await resolveProduct(code);
-    } catch (error) {
-      if (isActiveMember(owner)) handleManualEntry(error instanceof Error ? error.message : 'อ่านรหัสจากภาพไม่สำเร็จ กรุณาลองภาพใหม่หรือพิมพ์บาร์โค้ด');
+      if (isActiveMember(owner)) await resolveProduct(code, owner);
+    } catch {
+      if (isActiveMember(owner)) showFeedback('unreadable');
     } finally {
-      busy.current = false;
-      if (mounted.current) setIsLoading(false);
+      finishOperation();
     }
   }
 
   async function handleSaveScannedItem() {
-    if (!requireMember() || busy.current) return;
-    const error = validateScanForm(editName, editQty, editUnit, editExpiryDate);
+    if (!isActiveMember() || busy.current) return;
+    const error = confirmedExpiry
+      ? validateScanForm(editName, editQty, editUnit, confirmedExpiry.date)
+      : 'เลือกวันที่จากฉลากหรือยืนยันวันที่ประมาณก่อนบันทึก';
     setErrorMsg(error);
-    if (error) return;
+    if (error || !confirmedExpiry) return;
+
     const owner = currentUserId.current;
+    const name = editName.trim();
     busy.current = true;
-    setIsLoading(true);
+    setPending('save');
     try {
-      await addIngredient({ name: editName.trim(), category: editCategory, quantity: Number(editQty), unit: editUnit.trim(), expiryDate: editExpiryDate });
+      await addIngredient({ name, category: editCategory, quantity: Number(editQty), unit: editUnit.trim(), expiryDate: confirmedExpiry.date });
       if (isActiveMember(owner)) {
         handleCancelScan();
-        router.push('/(tabs)');
+        router.navigate({ pathname: '/(tabs)', params: { added: name } });
       }
     } catch {
-      if (isActiveMember(owner)) setErrorMsg('ไม่สามารถบันทึกวัตถุดิบลงตู้เย็นได้ กรุณาลองอีกครั้ง');
+      if (isActiveMember(owner)) setErrorMsg('บันทึกไม่สำเร็จ ข้อมูลที่กรอกยังอยู่ กดลองบันทึกอีกครั้งได้');
     } finally {
-      busy.current = false;
-      if (mounted.current) setIsLoading(false);
+      finishOperation();
     }
   }
 
+  function openBarcodeEntry() {
+    setManualBarcodeInput(/^\d{8,14}$/.test(decodedCode) ? decodedCode : '');
+    setScreen('barcode');
+  }
+
   function handleCancelScan() {
-    setScannedResult(null);
-    setErrorMsg(null);
+    setFeedback(null);
+    setDecodedCode('');
     setManualBarcodeInput('');
-    setIsManualMode(false);
-    setIsScanning(true);
+    setErrorMsg(null);
+    setScreen('camera');
   }
 
   return {
-    isScanning, scannedResult, isLoading, errorMsg, isManualMode,
+    screen, pending, feedback, decodedCode, isProductFound, errorMsg,
     editName, setEditName, editQty, setEditQty, editUnit, setEditUnit,
-    editExpiryDate, setEditExpiryDate, editCategory, setEditCategory,
-    manualBarcodeInput, setManualBarcodeInput, isBarcodeSearching,
-    handleBarcodeScanned, handleChooseImage, handleSaveScannedItem,
-    handleCancelScan, handleManualEntry,
+    editCategory, setEditCategory, estimatedExpiry, confirmedExpiry, setConfirmedExpiry,
+    manualBarcodeInput, setManualBarcodeInput, lookupCode,
+    handleBarcodeScanned, handleChooseImage, handleSaveScannedItem, handleCancelScan,
+    openBarcodeEntry,
+    openManualForm: () => showForm(null),
+    handleCameraError: () => showFeedback('camera-error'),
   };
 }

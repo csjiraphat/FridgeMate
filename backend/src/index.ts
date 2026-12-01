@@ -7,13 +7,18 @@ import cors from 'cors';
 import ingredientsRouter from './routes/ingredients';
 import recipesRouter from './routes/recipes';
 import authRouter from './routes/auth';
+import { trustedWebOrigin, verifyOrigin } from './middleware/session';
 
 const app = express();
 const port = process.env.PORT || 5000;
 const serverStartTime = Date.now();
 
 // Middleware
-app.use(cors());
+app.use(cors({
+  origin: (origin, done) => done(null, Boolean(origin && trustedWebOrigin(origin))),
+  credentials: true,
+}));
+app.use('/api', verifyOrigin);
 app.use(express.json());
 
 // Routes

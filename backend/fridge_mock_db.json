@@ -550,7 +550,18 @@
   "favorites": [],
   "auditLogs": [],
   "classifications": {},
-  "expiredIngredients": [],
+  "expiredIngredients": [
+    {
+      "id": "exp-05y6z0i",
+      "user_id": "guest-35d9fb380d639ed6e9bb9a948927391a0351c7e6e61a8f5a7bf6d1ee0c313092",
+      "name": "ผักหละ",
+      "category": "Pantry",
+      "quantity": 1,
+      "unit": "N/A",
+      "expiry_date": "2026-11-30",
+      "expired_at": "2026-12-01T11:00:05.028Z"
+    }
+  ],
   "aiUsageLogs": [
     {
       "userId": "usr-o4mhbvl",

@@ -1,7 +1,11 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import { ensureGuestSession, saveMemberSession, sessionFetch, SessionExpired } from './sessionTransport';
 
 const getBaseUrl = (): string => {
+  const configured = process.env.EXPO_PUBLIC_API_URL;
+  if (configured) return configured.replace(/\/$/, '');
+
   if (typeof window !== 'undefined' && window.location && Platform.OS === 'web') {
     return 'http://localhost:5000/api';
   }
@@ -87,32 +91,72 @@ export interface ExpiredIngredient {
   expired_at: string;
 }
 
+type Scope = 'member' | 'guest';
+let activeScope: Scope = 'guest';
+
+async function apiFetch(url: string, init?: RequestInit, scope = activeScope): Promise<Response> {
+  if (url.startsWith(`${BASE_URL}/ingredients`) || url.startsWith(`${BASE_URL}/recipes`) ||
+    url === `${BASE_URL}/auth/sync`) {
+    await ensureGuestSession(BASE_URL);
+  }
+  const headers = new Headers(init?.headers);
+  headers.set('X-Fridge-Scope', scope);
+  const res = await sessionFetch(url, { ...init, headers });
+  if (res.status === 401 && url !== `${BASE_URL}/auth/me`) {
+    throw new SessionExpired('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+  }
+  return res;
+}
+
 export const api = {
+  setMemberScope(member: boolean): void {
+    activeScope = member ? 'member' : 'guest';
+  },
+
   // Authentication Endpoints
   async register(data: { email: string; password?: string; name: string }): Promise<User> {
-    const res = await fetch(`${BASE_URL}/auth/register`, {
+    const res = await apiFetch(`${BASE_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
+    await saveMemberSession(json.token ?? null);
     return json.data;
   },
 
   async login(data: { email: string; password?: string }): Promise<User> {
-    const res = await fetch(`${BASE_URL}/auth/login`, {
+    const res = await apiFetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
+    await saveMemberSession(json.token ?? null);
     return json.data;
   },
 
-  async updateProfile(data: { id: string; email: string; name: string }): Promise<User> {
-    const res = await fetch(`${BASE_URL}/auth/profile`, {
+  async restoreSession(): Promise<User | null> {
+    const res = await apiFetch(`${BASE_URL}/auth/me`);
+    if (res.status === 401) {
+      await saveMemberSession(null);
+      return null;
+    }
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+  },
+
+  async logout(): Promise<void> {
+    const res = await apiFetch(`${BASE_URL}/auth/logout`, { method: 'POST' });
+    if (!res.ok) throw new Error('ไม่สามารถออกจากระบบได้ กรุณาลองอีกครั้ง');
+    await saveMemberSession(null);
+  },
+
+  async updateProfile(data: { email: string; name: string }): Promise<User> {
+    const res = await apiFetch(`${BASE_URL}/auth/profile`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -122,8 +166,8 @@ export const api = {
     return json.data;
   },
 
-  async forgotPassword(email: string): Promise<{ message: string; tempPasswordHint?: string }> {
-    const res = await fetch(`${BASE_URL}/auth/forgot-password`, {
+  async forgotPassword(email: string): Promise<{ message: string }> {
+    const res = await apiFetch(`${BASE_URL}/auth/forgot-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email })
@@ -133,42 +177,47 @@ export const api = {
     return json;
   },
 
-  async changePassword(data: { userId: string; currentPassword?: string; newPassword?: string }): Promise<void> {
-    const res = await fetch(`${BASE_URL}/auth/change-password`, {
+  async resetPassword(email: string, code: string, newPassword: string): Promise<string> {
+    const res = await apiFetch(`${BASE_URL}/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code, newPassword }),
+    });
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.message;
+  },
+
+  async changePassword(data: { currentPassword: string; newPassword: string }): Promise<void> {
+    const res = await apiFetch(`${BASE_URL}/auth/change-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
+    await saveMemberSession(json.token ?? null);
   },
 
-  async syncData(userId: string, data: {
-    ingredients: { name: string; category: string; quantity: number; unit: string; expiryDate: string }[];
-    recipes: { title: string; prepTime: string; difficulty: string; instructions: string[]; ingredients: { name: string; amount: string }[] }[];
-  }): Promise<void> {
-    const res = await fetch(`${BASE_URL}/auth/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, ...data })
-    });
+  async syncData(): Promise<void> {
+    const res = await apiFetch(`${BASE_URL}/auth/sync`, { method: 'POST' });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
   },
 
   // Ingredients Endpoints
-  async getIngredients(userId: string): Promise<Ingredient[]> {
-    const res = await fetch(`${BASE_URL}/ingredients?userId=${userId}`);
+  async getIngredients(scope?: Scope): Promise<Ingredient[]> {
+    const res = await apiFetch(`${BASE_URL}/ingredients`, undefined, scope);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async addIngredient(userId: string, data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }): Promise<Ingredient> {
-    const res = await fetch(`${BASE_URL}/ingredients`, {
+  async addIngredient(data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }): Promise<Ingredient> {
+    const res = await apiFetch(`${BASE_URL}/ingredients`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, ...data })
+      body: JSON.stringify(data)
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
@@ -176,7 +225,7 @@ export const api = {
   },
 
   async updateIngredient(id: string, data: { name: string; category: string; quantity: number; unit: string; expiryDate: string }): Promise<Ingredient> {
-    const res = await fetch(`${BASE_URL}/ingredients/${id}`, {
+    const res = await apiFetch(`${BASE_URL}/ingredients/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -187,7 +236,7 @@ export const api = {
   },
 
   async deleteIngredient(id: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/ingredients/${id}`, {
+    const res = await apiFetch(`${BASE_URL}/ingredients/${id}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -195,17 +244,19 @@ export const api = {
     return true;
   },
 
-  async lookupQR(code: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }> {
-    const res = await fetch(`${BASE_URL}/ingredients/scan?code=${encodeURIComponent(code)}`);
+  async lookupQR(code: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string } | null> {
+    const res = await apiFetch(`${BASE_URL}/ingredients/scan?code=${encodeURIComponent(code)}`);
+    if (res.status === 404) return null;
     const json = await res.json();
-    if (!json.success) throw new Error(json.error);
+    if (!res.ok || !json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async lookupBarcodeWithGemini(barcode: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string }> {
-    const res = await fetch(`${BASE_URL}/ingredients/lookup-barcode?barcode=${encodeURIComponent(barcode)}`);
+  async lookupBarcodeWithGemini(barcode: string): Promise<{ name: string; category: string; quantity: number; unit: string; expiryDate: string } | null> {
+    const res = await apiFetch(`${BASE_URL}/ingredients/lookup-barcode?barcode=${encodeURIComponent(barcode)}`);
+    if (res.status === 404) return null;
     const json = await res.json();
-    if (!json.success) throw new Error(json.error);
+    if (!res.ok || !json.success) throw new Error(json.error);
     return json.data;
   },
 
@@ -253,7 +304,7 @@ export const api = {
   },
 
   async classifyIngredient(name: string): Promise<{ category: string; unit: string; expiryDays: number; source: string }> {
-    const res = await fetch(`${BASE_URL}/ingredients/classify?name=${encodeURIComponent(name)}`);
+    const res = await apiFetch(`${BASE_URL}/ingredients/classify?name=${encodeURIComponent(name)}`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return {
@@ -263,7 +314,7 @@ export const api = {
   },
 
   async getSharedDictionary(): Promise<Record<string, { category: string; unit: string; expiryDays: number }>> {
-    const res = await fetch(`${BASE_URL}/ingredients/classify/all`);
+    const res = await apiFetch(`${BASE_URL}/ingredients/classify/all`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     const dict: Record<string, { category: string; unit: string; expiryDays: number }> = {};
@@ -282,25 +333,25 @@ export const api = {
   },
 
   // Recipes Endpoints
-  async getRecipes(userId: string): Promise<Recipe[]> {
-    const res = await fetch(`${BASE_URL}/recipes?userId=${userId}`);
+  async getRecipes(scope?: Scope): Promise<Recipe[]> {
+    const res = await apiFetch(`${BASE_URL}/recipes`, undefined, scope);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async toggleFavorite(userId: string, recipeId: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/recipes/favorite`, {
+  async toggleFavorite(recipeId: string): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/recipes/favorite`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, recipeId })
+      body: JSON.stringify({ recipeId })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.isFavorite;
   },
 
-  async addCustomRecipe(userId: string, data: {
+  async addCustomRecipe(data: {
     title: string;
     prepTime: string;
     difficulty: string;
@@ -309,10 +360,10 @@ export const api = {
     imageUri?: string;
   }): Promise<Recipe> {
     if (!data.imageUri) {
-      const res = await fetch(`${BASE_URL}/recipes`, {
+      const res = await apiFetch(`${BASE_URL}/recipes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, ...data })
+        body: JSON.stringify(data)
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error);
@@ -326,7 +377,6 @@ export const api = {
       const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
 
       const formData = new FormData();
-      formData.append('userId', userId);
       formData.append('title', data.title);
       formData.append('prepTime', data.prepTime);
       formData.append('difficulty', data.difficulty);
@@ -363,7 +413,7 @@ export const api = {
     });
   },
 
-  async updateCustomRecipe(recipeId: string, userId: string, data: {
+  async updateCustomRecipe(recipeId: string, data: {
     title: string;
     prepTime: string;
     difficulty: string;
@@ -373,10 +423,10 @@ export const api = {
     deleteImage?: boolean;
   }): Promise<Recipe> {
     if (!data.imageUri) {
-      const res = await fetch(`${BASE_URL}/recipes/${recipeId}`, {
+      const res = await apiFetch(`${BASE_URL}/recipes/${recipeId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, ...data })
+        body: JSON.stringify(data)
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error);
@@ -390,7 +440,6 @@ export const api = {
       const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
 
       const formData = new FormData();
-      formData.append('userId', userId);
       formData.append('title', data.title);
       formData.append('prepTime', data.prepTime);
       formData.append('difficulty', data.difficulty);
@@ -430,8 +479,8 @@ export const api = {
     });
   },
 
-  async deleteRecipe(userId: string, recipeId: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/recipes/${recipeId}?userId=${userId}`, {
+  async deleteRecipe(recipeId: string): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/recipes/${recipeId}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -441,31 +490,31 @@ export const api = {
 
   // Health/Status check (for live backend sync detecting server restarts)
   async getStatus(): Promise<{ status: string; startTime: number }> {
-    const res = await fetch(`${BASE_URL.replace('/api', '')}/api/status`);
+    const res = await apiFetch(`${BASE_URL}/status`);
     return await res.json();
   },
 
   // Admin Controls API
-  async adminGetUsers(adminId: string): Promise<User[]> {
-    const res = await fetch(`${BASE_URL}/auth/admin/users?adminId=${adminId}`);
+  async adminGetUsers(): Promise<User[]> {
+    const res = await apiFetch(`${BASE_URL}/auth/admin/users`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async adminToggleBanUser(adminId: string, targetUserId: string, isBanned: boolean): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/auth/admin/users/${targetUserId}/ban`, {
+  async adminToggleBanUser(targetUserId: string, isBanned: boolean): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/auth/admin/users/${targetUserId}/ban`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ adminId, isBanned })
+      body: JSON.stringify({ isBanned })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return true;
   },
 
-  async adminDeleteUser(adminId: string, targetUserId: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/auth/admin/users/${targetUserId}?adminId=${adminId}`, {
+  async adminDeleteUser(targetUserId: string): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/auth/admin/users/${targetUserId}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -473,26 +522,26 @@ export const api = {
     return true;
   },
 
-  async adminToggleRecipe(adminId: string, recipeId: string, isActive: boolean): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/recipes/admin/${recipeId}/toggle`, {
+  async adminToggleRecipe(recipeId: string, isActive: boolean): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/recipes/admin/${recipeId}/toggle`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ adminId, isActive })
+      body: JSON.stringify({ isActive })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return true;
   },
 
-  async adminGetDisabledRecipes(adminId: string): Promise<Recipe[]> {
-    const res = await fetch(`${BASE_URL}/recipes/admin/disabled?adminId=${encodeURIComponent(adminId)}`);
+  async adminGetDisabledRecipes(): Promise<Recipe[]> {
+    const res = await apiFetch(`${BASE_URL}/recipes/admin/disabled`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async adminDeleteRecipe(adminId: string, recipeId: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/recipes/admin/${recipeId}?adminId=${adminId}`, {
+  async adminDeleteRecipe(recipeId: string): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/recipes/admin/${recipeId}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -500,30 +549,30 @@ export const api = {
     return true;
   },
 
-  async adminGetStats(adminId: string): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
-    const res = await fetch(`${BASE_URL}/auth/admin/stats?adminId=${adminId}`);
+  async adminGetStats(): Promise<{ totalUsers: number; disabledRecipesCount: number; totalRecipes: number; bannedUsersCount: number }> {
+    const res = await apiFetch(`${BASE_URL}/auth/admin/stats`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async adminGetAuditLogs(adminId: string): Promise<AuditLog[]> {
-    const res = await fetch(`${BASE_URL}/auth/admin/audit-logs?adminId=${adminId}`);
+  async adminGetAuditLogs(): Promise<AuditLog[]> {
+    const res = await apiFetch(`${BASE_URL}/auth/admin/audit-logs`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
   // Expired History Endpoints
-  async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
-    const res = await fetch(`${BASE_URL}/ingredients/expired?userId=${userId}`);
+  async getExpiredIngredients(scope?: Scope): Promise<ExpiredIngredient[]> {
+    const res = await apiFetch(`${BASE_URL}/ingredients/expired`, undefined, scope);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async clearAllExpiredIngredients(userId: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/ingredients/expired/all?userId=${userId}`, {
+  async clearAllExpiredIngredients(): Promise<boolean> {
+    const res = await apiFetch(`${BASE_URL}/ingredients/expired/all`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -532,7 +581,7 @@ export const api = {
   },
 
   async deleteExpiredIngredient(id: string): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/ingredients/expired/${id}`, {
+    const res = await apiFetch(`${BASE_URL}/ingredients/expired/${id}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -541,7 +590,7 @@ export const api = {
   },
 
   async deleteIngredientWithAction(id: string, action: 'consume' | 'expired'): Promise<boolean> {
-    const res = await fetch(`${BASE_URL}/ingredients/${id}?action=${action}`, {
+    const res = await apiFetch(`${BASE_URL}/ingredients/${id}?action=${action}`, {
       method: 'DELETE'
     });
     const json = await res.json();
@@ -550,18 +599,18 @@ export const api = {
   },
 
   // Recommended Quick Recipes
-  async getQuickRecommendRecipes(userId: string): Promise<Recipe[]> {
-    const res = await fetch(`${BASE_URL}/recipes/quick-recommend?userId=${userId}`);
+  async getQuickRecommendRecipes(): Promise<Recipe[]> {
+    const res = await apiFetch(`${BASE_URL}/recipes/quick-recommend`);
     const json = await res.json();
     if (!json.success) throw new Error(json.error);
     return json.data;
   },
 
-  async generateAIQuickRecipe(userId: string, ingredientNames: string[]): Promise<Recipe> {
-    const res = await fetch(`${BASE_URL}/recipes/ai-quick-recommend`, {
+  async generateAIQuickRecipe(ingredientNames: string[]): Promise<Recipe> {
+    const res = await apiFetch(`${BASE_URL}/recipes/ai-quick-recommend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, ingredientNames })
+      body: JSON.stringify({ ingredientNames })
     });
     const json = await res.json();
     if (!json.success) throw new Error(json.error);

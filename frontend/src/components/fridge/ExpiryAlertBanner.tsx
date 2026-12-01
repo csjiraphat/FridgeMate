@@ -14,17 +14,18 @@ export const ExpiryAlertBanner: React.FC<ExpiryAlertBannerProps> = ({
   colors,
 }) => {
   if (items.length === 0) return null;
+  const title = items.some((item) => item.days_left < 0) ? 'ตรวจวันหมดอายุ' : 'ของที่ควรใช้ก่อน';
 
   return (
     <View style={[styles.alertBanner, { backgroundColor: colors.notification }]}>
       <View style={styles.alertHeader}>
-        <Ionicons name="warning-outline" size={20} color="#FFF" />
-        <Text style={styles.alertHeaderText}>ของใกล้หมดอายุ ({items.length} รายการ)</Text>
+        <Ionicons name="warning-outline" size={20} color={colors.onNotification} />
+        <Text style={[styles.alertHeaderText, { color: colors.onNotification }]}>{title} ({items.length} รายการ)</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.alertList}>
         {items.map((item) => (
           <View key={item.id} style={styles.alertChip}>
-            <Text style={styles.alertChipText}>
+            <Text style={[styles.alertChipText, { color: colors.onNotification }]}>
               {item.name} ({item.days_left === 0 ? 'หมดวันนี้' : item.days_left === undefined || item.days_left < 0 ? 'หมดอายุแล้ว' : `อีก ${item.days_left} วัน`})
             </Text>
           </View>
@@ -53,7 +54,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   alertHeaderText: {
-    color: '#FFF',
     fontWeight: 'bold',
     fontSize: 14,
   },
@@ -68,8 +68,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   alertChipText: {
-    color: '#FFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
   },
 });

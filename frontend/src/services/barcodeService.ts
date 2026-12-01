@@ -3,6 +3,8 @@
  * For FridgeMate (Production Stage)
  */
 
+import { localDateAfterDays } from '@/utils/localDate';
+
 export interface OFFProductResult {
   name: string;
   category: string;
@@ -10,7 +12,6 @@ export interface OFFProductResult {
   unit: string;
   expiryDate: string;
 }
-
 // Map of keywords to FridgeMate categories and their default shelf life (in days)
 const CATEGORY_RULES = [
   {
@@ -260,7 +261,7 @@ function determineCategoryAndExpiry(
  */
 export async function fetchProductFromOpenFoodFacts(
   barcode: string,
-): Promise<OFFProductResult> {
+): Promise<OFFProductResult | null> {
   const normalizedBarcode = barcode.trim();
   if (!/^\d+$/.test(normalizedBarcode)) {
     throw new Error("Invalid barcode: expected numeric digits");
@@ -277,11 +278,7 @@ export async function fetchProductFromOpenFoodFacts(
     });
 
     // A missing barcode is a normal lookup miss; the scanner can try its fallbacks.
-    if (response.status === 404) {
-      throw new Error(
-        `ไม่พบข้อมูลบาร์โค้ด ${normalizedBarcode} ใน Open Food Facts`,
-      );
-    }
+    if (response.status === 404) return null;
 
     if (!response.ok) {
       throw new Error(`Open Food Facts API returned status ${response.status}`);
@@ -291,18 +288,14 @@ export async function fetchProductFromOpenFoodFacts(
 
     // API v3 returns a string status; v2 used numeric status 1.
     const found = json.status === 1 || ["success", "success_with_warnings", "success_with_errors"].includes(json.status);
-    if (!found || !json.product) {
-      throw new Error("ไม่พบข้อมูลสินค้านี้ในฐานข้อมูลสากล Open Food Facts");
-    }
+    if (!found || !json.product) return null;
 
     const prod = json.product;
 
     // Resolve name with priorities: Thai -> English -> generic name
     let productName = [prod.product_name_th, prod.product_name, prod.product_name_en]
       .find((value): value is string => typeof value === "string" && !!value.trim())?.trim();
-    if (!productName) {
-      throw new Error("ข้อมูลสินค้านี้ยังไม่มีชื่อในฐานข้อมูล Open Food Facts");
-    }
+    if (!productName) return null;
 
     // Append brand if available to make it look premium
     const brand = prod.brands ? prod.brands.split(",")[0].trim() : "";
@@ -320,16 +313,12 @@ export async function fetchProductFromOpenFoodFacts(
     );
     const { quantity, unit } = parseQuantityAndUnit(prod.quantity);
 
-    // Calculate estimated expiry date
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + expiryDays);
-
     return {
       name: productName,
       category,
       quantity,
       unit,
-      expiryDate: expiryDate.toISOString().split("T")[0],
+      expiryDate: localDateAfterDays(expiryDays),
     };
   } catch (error: any) {
     console.warn("[OFF API] Fetch failed:", error.message);

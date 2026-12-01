@@ -1,7 +1,7 @@
 import { ColorTheme } from "@/constants/Colors";
 import { useFridge } from "@/store/FridgeStore";
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -11,7 +11,8 @@ import {
   View,
 } from "react-native";
 import { api } from "../../services/api";
-import { parseThaiIngredient } from "../../utils/ingredientParser";
+import { findExactIngredient, parseThaiIngredient } from "../../utils/ingredientParser";
+import { formatThaiDateOnly, localDateAfterDays } from "@/utils/localDate";
 
 interface QuickAddCardProps {
   onAdd: (data: {
@@ -65,6 +66,11 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
   const [quickUnit, setQuickUnit] = useState("ชิ้น");
   const [expiryDaysPreset, setExpiryDaysPreset] = useState(5);
   const [category, setCategory] = useState("Pantry");
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const saving = useRef(false);
+  const expiryDate = localDateAfterDays(expiryDaysPreset);
+  const expiryLabel = formatThaiDateOnly(expiryDate);
 
   // Locks to prevent typing updates from overwriting manual overrides
   const [isCategoryOverridden, setIsCategoryOverridden] = useState(false);
@@ -79,15 +85,16 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
     "local" | "gemini" | "fallback"
   >("local");
 
-  const apiCallTimeoutRef = useRef<any>(null);
+  const apiCallTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const classificationVersion = useRef(0);
 
-  useEffect(() => {
-    return () => {
-      if (apiCallTimeoutRef.current) {
-        clearTimeout(apiCallTimeoutRef.current);
-      }
-    };
+  const cancelClassification = useCallback(() => {
+    clearTimeout(apiCallTimeoutRef.current);
+    apiCallTimeoutRef.current = undefined;
+    classificationVersion.current += 1;
   }, []);
+
+  useEffect(() => cancelClassification, [cancelClassification]);
 
   const suggestions = useMemo(() => {
     if (!quickName.trim()) return [];
@@ -97,12 +104,10 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
   }, [quickName]);
 
   const handleNameChange = (text: string) => {
+    cancelClassification();
+    const version = classificationVersion.current;
     setQuickName(text);
-
-    // Clear timeouts
-    if (apiCallTimeoutRef.current) {
-      clearTimeout(apiCallTimeoutRef.current);
-    }
+    setIsClassifying(false);
 
     if (!text.trim()) {
       setIsCategoryOverridden(false);
@@ -113,25 +118,24 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
       setExpiryDaysPreset(5);
       setShowCategorySelector(false);
       setClassifierSource("local");
-      setIsClassifying(false);
       return;
     }
 
-    // 1. Run synced local dictionary first
+    // Full names in the built-in dictionary take priority over learned results.
     const cleanedText = text.trim().toLowerCase();
-    const cachedItem = sharedDictionary[cleanedText];
-    if (cachedItem) {
+    const exactMatch = findExactIngredient(cleanedText);
+    const knownItem = exactMatch ?? sharedDictionary[cleanedText];
+    if (knownItem) {
       if (!isCategoryOverridden) {
-        setCategory(cachedItem.category);
+        setCategory(knownItem.category);
       }
       if (!isUnitOverridden) {
-        setQuickUnit(cachedItem.unit);
+        setQuickUnit(knownItem.unit);
       }
       if (!isExpiryOverridden) {
-        setExpiryDaysPreset(cachedItem.expiryDays);
+        setExpiryDaysPreset(knownItem.expiryDays);
       }
-      setClassifierSource("gemini");
-      setIsClassifying(false);
+      setClassifierSource(exactMatch ? "local" : "gemini");
       return;
     }
 
@@ -154,15 +158,17 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
     }
     setClassifierSource("local");
 
-    // 2. Debounce and call AI classification API if fields are not fully overridden
+    // 3. Debounce and call the classification API if fields are not fully overridden
     if (isCategoryOverridden && isUnitOverridden && isExpiryOverridden) {
       return;
     }
 
     apiCallTimeoutRef.current = setTimeout(async () => {
+      apiCallTimeoutRef.current = undefined;
       setIsClassifying(true);
       try {
         const result = await api.classifyIngredient(text);
+        if (version !== classificationVersion.current) return;
 
         if (!isCategoryOverridden) {
           setCategory(result.category);
@@ -178,9 +184,13 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
           result.source.startsWith("gemini") ? "gemini" : "fallback",
         );
       } catch (err) {
-        console.warn("[Classifier API Error]", err);
+        if (version === classificationVersion.current) {
+          console.warn("[Classifier API Error]", err);
+        }
       } finally {
-        setIsClassifying(false);
+        if (version === classificationVersion.current) {
+          setIsClassifying(false);
+        }
       }
     }, 600);
   };
@@ -188,6 +198,8 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
   const handleSelectSuggestion = (
     suggestion: (typeof INGREDIENTS_SUGGESTIONS)[0],
   ) => {
+    cancelClassification();
+    setIsClassifying(false);
     setQuickName(suggestion.name);
     setCategory(suggestion.category);
     setQuickUnit(suggestion.unit);
@@ -204,45 +216,26 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
     setIsUnitOverridden(true);
   };
 
-  const getExpiryDateText = (days: number) => {
-    if (days <= 0) return "วันนี้";
-    const d = new Date();
-    d.setDate(d.getDate() + days);
-    const months = [
-      "ม.ค.",
-      "ก.พ.",
-      "มี.ค.",
-      "เม.ย.",
-      "พ.ค.",
-      "มิ.ย.",
-      "ก.ค.",
-      "ส.ค.",
-      "ก.ย.",
-      "ต.ค.",
-      "พ.ย.",
-      "ธ.ค.",
-    ];
-    return `${d.getDate()} ${months[d.getMonth()]} ${String(d.getFullYear() + 543).substring(2)}`;
-  };
-
   const handleSubmit = async () => {
-    if (!quickName.trim()) return;
-
-    const expiryDate = new Date();
-    const days = expiryDaysPreset > 0 ? expiryDaysPreset : 0;
-    expiryDate.setDate(expiryDate.getDate() + days);
-    const expiryDateString = expiryDate.toISOString().split("T")[0];
-
+    if (!quickName.trim() || saving.current) return;
+    if (!expiryLabel) {
+      setSaveError("กรอกจำนวนวันที่เก็บได้ให้ถูกต้อง");
+      return;
+    }
+    saving.current = true;
+    setIsSaving(true);
+    setSaveError("");
     try {
       await onAdd({
         name: quickName,
         category,
         quantity: parseFloat(quickQty) || 1,
         unit: quickUnit,
-        expiryDate: expiryDateString,
+        expiryDate,
       });
 
       // Reset
+      cancelClassification();
       setQuickName("");
       setQuickQty("1");
       setQuickUnit("ชิ้น");
@@ -254,8 +247,11 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
       setShowCategorySelector(false);
       setClassifierSource("local");
       setIsClassifying(false);
-    } catch (e) {
-      console.error(e);
+    } catch {
+      setSaveError("เพิ่มวัตถุดิบไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -454,12 +450,12 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
                   <Ionicons
                     name={value.icon as any}
                     size={12}
-                    color={isSelected ? "#FFF" : colors.text}
+                    color={isSelected ? colors.onTint : colors.text}
                   />
                   <Text
                     style={[
                       styles.inlineCatText,
-                      { color: isSelected ? "#FFF" : colors.text },
+                      { color: isSelected ? colors.onTint : colors.text },
                     ]}
                   >
                     {value.label}
@@ -504,70 +500,74 @@ export const QuickAddCard: React.FC<QuickAddCardProps> = ({
 
       {/* Expiry Adjustment */}
       <View style={styles.presetsContainer}>
-        <Text style={[styles.presetLabel, { color: colors.textMuted }]}>
-          เก็บได้อีก:{" "}
-        </Text>
+        <View style={styles.expiryControls}>
+          <Text style={[styles.presetLabel, { color: colors.textMuted }]}>
+            เก็บได้อีก:{" "}
+          </Text>
 
-        <View
-          style={[
-            styles.adjusterContainer,
-            { borderColor: colors.border, backgroundColor: colors.background },
-          ]}
-        >
-          <Pressable
-            style={styles.adjustBtn}
-            onPress={() => {
-              const val = Math.max(0, expiryDaysPreset - 1);
-              setExpiryDaysPreset(val);
-              setIsExpiryOverridden(true);
-            }}
+          <View
+            style={[
+              styles.adjusterContainer,
+              { borderColor: colors.border, backgroundColor: colors.background },
+            ]}
           >
-            <Ionicons name="remove" size={14} color={colors.text} />
-          </Pressable>
+            <Pressable
+              style={styles.adjustBtn}
+              onPress={() => {
+                const val = Math.max(0, expiryDaysPreset - 1);
+                setExpiryDaysPreset(val);
+                setIsExpiryOverridden(true);
+              }}
+            >
+              <Ionicons name="remove" size={14} color={colors.text} />
+            </Pressable>
 
-          <TextInput
-            style={[styles.adjustInput, { color: colors.text }]}
-            keyboardType="numeric"
-            value={String(expiryDaysPreset)}
-            onChangeText={(val) => {
-              const num = parseInt(val) || 0;
-              setExpiryDaysPreset(Math.max(0, num));
-              setIsExpiryOverridden(true);
-            }}
-          />
-          <Text style={[styles.adjustUnit, { color: colors.text }]}>วัน</Text>
+            <TextInput
+              style={[styles.adjustInput, { color: colors.text }]}
+              keyboardType="numeric"
+              value={String(expiryDaysPreset)}
+              onChangeText={(val) => {
+                const num = parseInt(val) || 0;
+                setExpiryDaysPreset(Math.max(0, num));
+                setIsExpiryOverridden(true);
+              }}
+            />
+            <Text style={[styles.adjustUnit, { color: colors.text }]}>วัน</Text>
 
-          <Pressable
-            style={styles.adjustBtn}
-            onPress={() => {
-              setExpiryDaysPreset(expiryDaysPreset + 1);
-              setIsExpiryOverridden(true);
-            }}
-          >
-            <Ionicons name="add" size={14} color={colors.text} />
-          </Pressable>
+            <Pressable
+              style={styles.adjustBtn}
+              onPress={() => {
+                setExpiryDaysPreset(expiryDaysPreset + 1);
+                setIsExpiryOverridden(true);
+              }}
+            >
+              <Ionicons name="add" size={14} color={colors.text} />
+            </Pressable>
+          </View>
         </View>
 
-        {/* Expiry Date Sub-label */}
-        <Text
-          style={[styles.expiryDateLabel, { color: colors.textMuted }]}
-          numberOfLines={1}
-        >
-          {getExpiryDateText(expiryDaysPreset)}
-        </Text>
-
         <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !quickName.trim() || isSaving }}
           style={[
             styles.quickAddBtn,
-            { backgroundColor: quickName.trim() ? colors.text : colors.border },
+            { backgroundColor: quickName.trim() && !isSaving ? colors.tint : colors.border },
           ]}
           onPress={handleSubmit}
-          disabled={!quickName.trim()}
+          disabled={!quickName.trim() || isSaving}
         >
-          <Ionicons name="add-circle" size={18} color="#FFF" />
-          <Text style={styles.quickAddBtnText}>เพิ่ม</Text>
+          <Ionicons name="add-circle" size={18} color={quickName.trim() && !isSaving ? colors.onTint : colors.text} />
+          <Text style={[styles.quickAddBtnText, { color: quickName.trim() && !isSaving ? colors.onTint : colors.text }]}>
+            {isSaving ? "กำลังเพิ่ม" : "เพิ่ม"}
+          </Text>
         </Pressable>
       </View>
+      {!!expiryLabel && (
+        <Text style={[styles.expiryDateLabel, { color: colors.textMuted }]}>
+          วันหมดอายุโดยประมาณ {expiryLabel}
+        </Text>
+      )}
+      {!!saveError && <Text accessibilityRole="alert" style={{ color: colors.notificationText }}>{saveError}</Text>}
     </View>
   );
 };
@@ -598,6 +598,7 @@ const styles = StyleSheet.create({
   },
   quickInput: {
     flex: 2,
+    minWidth: 0,
     height: 40,
     borderWidth: 1,
     borderRadius: 10,
@@ -606,6 +607,7 @@ const styles = StyleSheet.create({
   },
   qtyInput: {
     flex: 0.5,
+    minWidth: 0,
     height: 40,
     borderWidth: 1,
     borderRadius: 10,
@@ -614,6 +616,7 @@ const styles = StyleSheet.create({
   },
   unitInput: {
     flex: 0.8,
+    minWidth: 0,
     height: 40,
     borderWidth: 1,
     borderRadius: 10,
@@ -689,6 +692,7 @@ const styles = StyleSheet.create({
   },
   suggestionsContainer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     marginBottom: 10,
   },
@@ -710,8 +714,16 @@ const styles = StyleSheet.create({
   },
   presetsContainer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 6,
+  },
+  expiryControls: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: "100%",
   },
   presetLabel: {
     fontSize: 11,
@@ -745,10 +757,9 @@ const styles = StyleSheet.create({
     marginRight: 4,
   },
   expiryDateLabel: {
-    fontSize: 10,
+    fontSize: 13,
     fontWeight: "600",
-    flexShrink: 1,
-    maxWidth: 80,
+    marginTop: 8,
   },
   quickAddBtn: {
     marginLeft: "auto",
@@ -760,7 +771,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   quickAddBtnText: {
-    color: "#FFF",
     fontSize: 12,
     fontWeight: "bold",
   },

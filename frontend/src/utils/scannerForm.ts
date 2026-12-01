@@ -1,7 +1,7 @@
+import { localDateAfterDays } from './localDate';
+
 export function defaultScanExpiry(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + 7);
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  return localDateAfterDays(7);
 }
 
 export function validateScanForm(name: string, quantity: string, unit: string, expiry: string): string | null {

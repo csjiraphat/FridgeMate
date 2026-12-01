@@ -38,6 +38,8 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
         return (
           <Pressable
             key={key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
             onPress={() => onSelectCategory(key)}
             style={[
               styles.categoryChip,
@@ -47,8 +49,8 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
               }
             ]}
           >
-            <Ionicons name={value.icon as any} size={16} color={isSelected ? '#FFF' : colors.text} />
-            <Text style={[styles.categoryChipText, { color: isSelected ? '#FFF' : colors.text }]}>
+            <Ionicons name={value.icon as any} size={16} color={isSelected ? colors.onTint : colors.text} />
+            <Text style={[styles.categoryChipText, { color: isSelected ? colors.onTint : colors.text }]}>
               {value.label}
             </Text>
           </Pressable>

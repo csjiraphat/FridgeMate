@@ -36,6 +36,7 @@ const EXACT_MATCHES: Record<string, ParsedIngredient> = {
   จิ้นส้ม: { category: "Meat", unit: "ห่อ", expiryDays: 7 }, // แหนมเหนือ
   ผักแคบ: { category: "Vegetables", unit: "กำ", expiryDays: 5 }, // ตำลึง
   ผักหละ: { category: "Vegetables", unit: "กำ", expiryDays: 4 }, // ชะอม
+  ชะอม: { category: "Vegetables", unit: "กำ", expiryDays: 4 },
   มะเขือส้ม: { category: "Vegetables", unit: "ลูก", expiryDays: 7 }, // มะเขือเทศ
   บะเต้า: { category: "Fruits", unit: "ลูก", expiryDays: 10 }, // แตงโมค้างคืน/สด
   น้ำพริกหนุ่ม: { category: "Pantry", unit: "กระปุก", expiryDays: 7 },
@@ -297,6 +298,13 @@ const RULES = [
   },
 ];
 
+export function findExactIngredient(name: string): ParsedIngredient | undefined {
+  const key = name.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(EXACT_MATCHES, key)) {
+    return { ...EXACT_MATCHES[key] };
+  }
+}
+
 export const parseThaiIngredient = (name: string): ParsedIngredient => {
   const normalized = name.trim().toLowerCase();
 
@@ -308,11 +316,12 @@ export const parseThaiIngredient = (name: string): ParsedIngredient => {
     };
   }
 
-  // 1. Check Exact Matches Dictionary first
-  // Check direct matching or if the normalized input starts with one of our exact matches keys
+  // 1. Check full names before trying variants.
+  const exactMatch = findExactIngredient(normalized);
+  if (exactMatch) return exactMatch;
+
   for (const [key, value] of Object.entries(EXACT_MATCHES)) {
     if (
-      normalized === key ||
       normalized.startsWith(key + " ") ||
       normalized.startsWith(key + "สด") ||
       normalized.endsWith(" " + key)
