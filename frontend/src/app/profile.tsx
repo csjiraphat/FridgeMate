@@ -130,13 +130,9 @@ export default function ProfileScreen() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await logoutUser();
-      router.replace('/(tabs)');
-    } catch {
-      setError('ไม่สามารถออกจากระบบได้ กรุณาลองอีกครั้ง');
-    }
+  const handleLogout = () => {
+    logoutUser();
+    router.replace('/(tabs)');
   };
 
   const isAdmin = user.role === 'admin';

@@ -1,6 +1,5 @@
 import { normalizeAuditLog, AuditCategory, AuditSeverity } from './utils/auditLog';
 import { Pool } from 'pg';
-import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -154,14 +153,6 @@ const DEFAULT_RECIPES: Recipe[] = [
   }
 ];
 
-type PasswordVersion = Pick<User, 'email' | 'password_hash'>;
-type GuestRecords = { ingredients: Ingredient[]; recipes: Recipe[] };
-
-function importedId(userId: string, guestItemId: string): string {
-  const hex = createHash('sha256').update(userId).update(':').update(guestItemId).digest('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
 // Database interface
 export interface IDatabase {
   // User Auth Methods
@@ -169,18 +160,18 @@ export interface IDatabase {
   findUserByEmail(email: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
   updateUser(id: string, email: string, name: string): Promise<User>;
-  resetUserPassword(id: string, passwordHash: string, requiresPasswordChange?: boolean, expected?: PasswordVersion): Promise<boolean>;
+  resetUserPassword(id: string, passwordHash: string, requiresPasswordChange?: boolean): Promise<boolean>;
 
   // Ingredients Methods
   getIngredients(userId: string): Promise<Ingredient[]>;
   addIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
-  updateIngredient(userId: string, id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient | undefined>;
-  deleteIngredient(userId: string, id: string, action?: string): Promise<boolean>;
+  updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient>;
+  deleteIngredient(id: string, action?: string): Promise<boolean>;
 
   // Expired History Methods
   getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]>;
   addExpiredIngredient(userId: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<ExpiredIngredient>;
-  deleteExpiredIngredient(userId: string, id: string): Promise<boolean>;
+  deleteExpiredIngredient(id: string): Promise<boolean>;
   clearAllExpiredIngredients(userId: string): Promise<boolean>;
 
   // Recipes Methods
@@ -193,7 +184,6 @@ export interface IDatabase {
   getAiUsageCountByIpHash(ipHash: string): Promise<number>;
   logAiUsage(userId: string, ipHash?: string): Promise<void>;
   clearGuestData(): Promise<void>;
-  importGuestData(sourceId: string, userId: string): Promise<void>;
 
   // Admin Controls Methods
   getAllUsers(): Promise<User[]>;
@@ -216,7 +206,7 @@ export interface IDatabase {
 
 
 // PostgreSQL Implementation
-class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
+class PostgresDatabase implements IDatabase {
   private pool: Pool;
   private auditLogReady: Promise<void>;
 
@@ -334,10 +324,10 @@ class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
     return res.rows[0];
   }
 
-  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange = false, expected?: PasswordVersion): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const res = await this.pool.query(
-      'UPDATE users SET password_hash = $1, requires_password_change = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3 AND ($4::text IS NULL OR (password_hash = $4 AND email = $5 AND NOT is_banned))',
-      [passwordHash, requiresPasswordChange, id, expected?.password_hash ?? null, expected?.email ?? null]
+      'UPDATE users SET password_hash = $1, requires_password_change = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+      [passwordHash, requiresPasswordChange, id]
     );
     return (res.rowCount ?? 0) > 0;
   }
@@ -361,36 +351,40 @@ class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
     return res.rows[0];
   }
 
-  async updateIngredient(userId: string, id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient | undefined> {
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
     const res = await this.pool.query(
       `UPDATE ingredients 
        SET name = $1, category = $2, quantity = $3, unit = $4, expiry_date = $5, updated_at = CURRENT_TIMESTAMP
-       WHERE id::text = $6 AND user_id = $7
+       WHERE id = $6 
        RETURNING *, (expiry_date::date - CURRENT_DATE)::integer as days_left`,
-      [name, category, quantity, unit, expiryDate, id, userId]
+      [name, category, quantity, unit, expiryDate, id]
     );
     return res.rows[0];
   }
 
-  async deleteIngredient(userId: string, id: string, action?: string): Promise<boolean> {
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
     if (action === 'expired') {
-      const result = await this.pool.query(
-        `WITH removed AS (
-           DELETE FROM ingredients WHERE id::text = $1 AND user_id = $2 RETURNING *
-         )
-         INSERT INTO expired_ingredients (user_id, name, category, quantity, unit, expiry_date)
-         SELECT user_id, name, category, quantity, unit, expiry_date FROM removed`,
-        [id, userId]
-      );
-      return (result.rowCount ?? 0) > 0;
+      const fetchRes = await this.pool.query('SELECT * FROM ingredients WHERE id = $1', [id]);
+      if (fetchRes.rows.length > 0) {
+        const ing = fetchRes.rows[0];
+        const expiryDateStr = ing.expiry_date instanceof Date ? ing.expiry_date.toISOString().split('T')[0] : String(ing.expiry_date).split('T')[0];
+        await this.addExpiredIngredient(
+          ing.user_id,
+          ing.name,
+          ing.category,
+          parseFloat(ing.quantity) || 1,
+          ing.unit || 'ชิ้น',
+          expiryDateStr
+        );
+      }
     }
-    const result = await this.pool.query('DELETE FROM ingredients WHERE id::text = $1 AND user_id = $2', [id, userId]);
-    return (result.rowCount ?? 0) > 0;
+    const res = await this.pool.query('DELETE FROM ingredients WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
     const res = await this.pool.query(
-      'SELECT id, user_id, name, category, quantity, unit, expiry_date, expired_at::text AS expired_at FROM expired_ingredients WHERE user_id = $1 ORDER BY expired_ingredients.expired_at DESC',
+      'SELECT *, expired_at::text as expired_at FROM expired_ingredients WHERE user_id = $1 ORDER BY expired_at DESC',
       [userId]
     );
     return res.rows;
@@ -406,8 +400,8 @@ class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
     return res.rows[0];
   }
 
-  async deleteExpiredIngredient(userId: string, id: string): Promise<boolean> {
-    const res = await this.pool.query('DELETE FROM expired_ingredients WHERE id::text = $1 AND user_id = $2', [id, userId]);
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM expired_ingredients WHERE id = $1', [id]);
     return (res.rowCount ?? 0) > 0;
   }
 
@@ -652,40 +646,6 @@ class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
     // Guest data exists in MockDatabase, so this is a no-op for Postgres database.
   }
 
-  async receiveGuestRecords(userId: string, records: GuestRecords): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      for (const ingredient of records.ingredients) {
-        await client.query(
-          `INSERT INTO ingredients (id, user_id, name, category, quantity, unit, expiry_date)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
-          [importedId(userId, ingredient.id), userId, ingredient.name, ingredient.category,
-            ingredient.quantity, ingredient.unit, ingredient.expiry_date]
-        );
-      }
-      for (const recipe of records.recipes) {
-        const id = importedId(userId, recipe.id);
-        const inserted = await client.query(
-          `INSERT INTO recipes (id, created_by, title, prep_time, difficulty, instructions, is_global, is_active, image_url)
-           VALUES ($1, $2, $3, $4, $5, $6, FALSE, TRUE, $7) ON CONFLICT (id) DO NOTHING`,
-          [id, userId, recipe.title, recipe.prep_time, recipe.difficulty, recipe.instructions, recipe.image_url]
-        );
-        if (inserted.rowCount) {
-          for (const { name, amount } of recipe.ingredients ?? []) {
-            await client.query('INSERT INTO recipe_ingredients (recipe_id, name, amount) VALUES ($1, $2, $3)', [id, name, amount]);
-          }
-        }
-      }
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   // Admin Controls Methods
   async getAllUsers(): Promise<User[]> {
     const res = await this.pool.query("SELECT id, email, name, role, is_banned, created_at, updated_at FROM users WHERE role != 'admin' ORDER BY created_at DESC");
@@ -797,7 +757,7 @@ class PostgresDatabase implements Omit<IDatabase, 'importGuestData'> {
 
 
 // In-Memory JSON Fallback Implementation
-class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
+class MockDatabase implements IDatabase {
   private users: User[] = [];
   private ingredients: Ingredient[] = [];
   private recipes: Recipe[] = [];
@@ -949,8 +909,7 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     }
   }
 
-  private saveData(strict = false) {
-    const tempPath = `${this.dbPath}.${process.pid}.tmp`;
+  private saveData() {
     try {
       const dataToSave = {
         users: this.users,
@@ -962,11 +921,8 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
         expiredIngredients: this.expiredIngredients,
         aiUsageLogs: this.aiUsageLogs
       };
-      fs.writeFileSync(tempPath, JSON.stringify(dataToSave, null, 2), 'utf8');
-      fs.renameSync(tempPath, this.dbPath);
+      fs.writeFileSync(this.dbPath, JSON.stringify(dataToSave, null, 2), 'utf8');
     } catch (err) {
-      try { fs.rmSync(tempPath, { force: true }); } catch {}
-      if (strict) throw err;
       console.error('[Database] Error saving JSON DB file', err);
     }
   }
@@ -1014,23 +970,13 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     return updated;
   }
 
-  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange = false, expected?: PasswordVersion): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const idx = this.users.findIndex(u => u.id === id);
     if (idx === -1) return false;
-    const user = this.users[idx];
-    if (expected && (user.password_hash !== expected.password_hash || user.email !== expected.email || user.is_banned)) return false;
-    this.users[idx] = {
-      ...user,
-      password_hash: passwordHash,
-      requires_password_change: requiresPasswordChange,
-      updated_at: new Date().toISOString(),
-    };
-    try {
-      this.saveData(true);
-    } catch (error) {
-      this.users[idx] = user;
-      throw error;
-    }
+    this.users[idx].password_hash = passwordHash;
+    this.users[idx].requires_password_change = requiresPasswordChange;
+    this.users[idx].updated_at = new Date().toISOString();
+    this.saveData();
     return true;
   }
 
@@ -1073,9 +1019,9 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     };
   }
 
-  async updateIngredient(userId: string, id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient | undefined> {
-    const index = this.ingredients.findIndex(ing => ing.id === id && ing.user_id === userId);
-    if (index === -1) return undefined;
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const index = this.ingredients.findIndex((ing) => ing.id === id);
+    if (index === -1) throw new Error('Ingredient not found');
 
     const updatedIng = {
       ...this.ingredients[index],
@@ -1095,16 +1041,18 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     };
   }
 
-  async deleteIngredient(userId: string, id: string, action?: string): Promise<boolean> {
-    const index = this.ingredients.findIndex(ing => ing.id === id && ing.user_id === userId);
-    if (index === -1) return false;
-    const [ingredient] = this.ingredients.splice(index, 1);
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
     if (action === 'expired') {
-      await this.addExpiredIngredient(userId, ingredient.name, ingredient.category, ingredient.quantity, ingredient.unit, ingredient.expiry_date);
-    } else {
-      this.saveData();
+      const ing = this.ingredients.find(x => x.id === id);
+      if (ing) {
+        await this.addExpiredIngredient(ing.user_id, ing.name, ing.category, ing.quantity, ing.unit, ing.expiry_date);
+      }
     }
-    return true;
+    const initialLength = this.ingredients.length;
+    this.ingredients = this.ingredients.filter((ing) => ing.id !== id);
+    const deleted = this.ingredients.length < initialLength;
+    if (deleted) this.saveData();
+    return deleted;
   }
 
   async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
@@ -1129,9 +1077,9 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     return newExpired;
   }
 
-  async deleteExpiredIngredient(userId: string, id: string): Promise<boolean> {
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
     const initialLength = this.expiredIngredients.length;
-    this.expiredIngredients = this.expiredIngredients.filter(item => item.id !== id || item.user_id !== userId);
+    this.expiredIngredients = this.expiredIngredients.filter((x) => x.id !== id);
     const deleted = this.expiredIngredients.length < initialLength;
     if (deleted) this.saveData();
     return deleted;
@@ -1262,35 +1210,6 @@ class MockDatabase implements Omit<IDatabase, 'importGuestData'> {
     this.ingredients = this.ingredients.filter(ing => ing.user_id !== 'guest');
     this.recipes = this.recipes.filter(rec => rec.created_by !== 'guest');
     this.saveData();
-  }
-
-  guestRecords(sourceId: string): GuestRecords {
-    return {
-      ingredients: this.ingredients.filter(ingredient => ingredient.user_id === sourceId),
-      recipes: this.recipes.filter(recipe => !recipe.is_global && recipe.created_by === sourceId),
-    };
-  }
-
-  finishGuestImport(records: GuestRecords, targetId?: string): void {
-    if (!records.ingredients.length && !records.recipes.length) return;
-    const ingredients = new Set(records.ingredients);
-    const recipes = new Set(records.recipes);
-    const previousIngredients = this.ingredients;
-    const previousRecipes = this.recipes;
-    if (targetId) {
-      this.ingredients = this.ingredients.map(item => ingredients.has(item) ? { ...item, user_id: targetId } : item);
-      this.recipes = this.recipes.map(item => recipes.has(item) ? { ...item, created_by: targetId } : item);
-    } else {
-      this.ingredients = this.ingredients.filter(item => !ingredients.has(item));
-      this.recipes = this.recipes.filter(item => !recipes.has(item));
-    }
-    try {
-      this.saveData(true);
-    } catch (error) {
-      this.ingredients = previousIngredients;
-      this.recipes = previousRecipes;
-      throw error;
-    }
   }
 
   // Admin Control Methods
@@ -1426,15 +1345,15 @@ class DualDatabase implements IDatabase {
   }
 
   // Helper to determine which database service to use based on userId or itemId format
-  private getActiveDb(userId: string): Omit<IDatabase, 'importGuestData'> {
-    if (this.pgDb && userId !== 'guest' && !userId.startsWith('guest-') && !userId.startsWith('usr-') && userId !== '') {
+  private getActiveDb(userId: string): IDatabase {
+    if (this.pgDb && userId !== 'guest' && !userId.startsWith('usr-') && userId !== '') {
       return this.pgDb;
     }
     return this.mockDb;
   }
 
-  private getActiveDbByItemId(itemId: string): Omit<IDatabase, 'importGuestData'> {
-    if (['ing-', 'rec-', 'usr-', 'exp-'].some(prefix => itemId.startsWith(prefix))) {
+  private getActiveDbByItemId(itemId: string): IDatabase {
+    if (itemId.startsWith('ing-') || itemId.startsWith('rec-') || itemId.startsWith('usr-')) {
       return this.mockDb;
     }
     return this.pgDb || this.mockDb;
@@ -1468,9 +1387,9 @@ class DualDatabase implements IDatabase {
     return db.updateUser(id, email, name);
   }
 
-  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange = false, expected?: PasswordVersion): Promise<boolean> {
+  async resetUserPassword(id: string, passwordHash: string, requiresPasswordChange: boolean = false): Promise<boolean> {
     const db = this.getActiveDbByItemId(id);
-    return db.resetUserPassword(id, passwordHash, requiresPasswordChange, expected);
+    return db.resetUserPassword(id, passwordHash, requiresPasswordChange);
   }
 
   // Ingredients
@@ -1484,14 +1403,14 @@ class DualDatabase implements IDatabase {
     return db.addIngredient(userId, name, category, quantity, unit, expiryDate);
   }
 
-  async updateIngredient(userId: string, id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient | undefined> {
-    const db = this.getActiveDb(userId);
-    return db.updateIngredient(userId, id, name, category, quantity, unit, expiryDate);
+  async updateIngredient(id: string, name: string, category: string, quantity: number, unit: string, expiryDate: string): Promise<Ingredient> {
+    const db = this.getActiveDbByItemId(id);
+    return db.updateIngredient(id, name, category, quantity, unit, expiryDate);
   }
 
-  async deleteIngredient(userId: string, id: string, action?: string): Promise<boolean> {
-    const db = this.getActiveDb(userId);
-    return db.deleteIngredient(userId, id, action);
+  async deleteIngredient(id: string, action?: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(id);
+    return db.deleteIngredient(id, action);
   }
 
   async getExpiredIngredients(userId: string): Promise<ExpiredIngredient[]> {
@@ -1504,9 +1423,9 @@ class DualDatabase implements IDatabase {
     return db.addExpiredIngredient(userId, name, category, quantity, unit, expiryDate);
   }
 
-  async deleteExpiredIngredient(userId: string, id: string): Promise<boolean> {
-    const db = this.getActiveDb(userId);
-    return db.deleteExpiredIngredient(userId, id);
+  async deleteExpiredIngredient(id: string): Promise<boolean> {
+    const db = this.getActiveDbByItemId(id);
+    return db.deleteExpiredIngredient(id);
   }
 
   async clearAllExpiredIngredients(userId: string): Promise<boolean> {
@@ -1573,18 +1492,6 @@ class DualDatabase implements IDatabase {
 
   async clearGuestData(): Promise<void> {
     await this.mockDb.clearGuestData();
-  }
-
-  async importGuestData(sourceId: string, userId: string): Promise<void> {
-    const records = this.mockDb.guestRecords(sourceId);
-    if (!records.ingredients.length && !records.recipes.length) return;
-    const targetDb = this.getActiveDb(userId);
-    if (targetDb instanceof PostgresDatabase) {
-      await targetDb.receiveGuestRecords(userId, records);
-      this.mockDb.finishGuestImport(records);
-    } else {
-      this.mockDb.finishGuestImport(records, userId);
-    }
   }
 
   // Admin Controls

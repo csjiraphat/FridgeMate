@@ -67,17 +67,13 @@ function AppContent() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setError(null);
     setSuccess(null);
-    try {
-      await logoutUser();
-    } catch {
-      setError('ไม่สามารถออกจากระบบได้ กรุณาลองอีกครั้ง');
-    }
+    logoutUser();
   };
 
   const isModalVisible = !!user?.requires_password_change;
@@ -93,14 +89,6 @@ function AppContent() {
         <Stack.Screen name="item/add" options={{ presentation: 'modal', title: 'เพิ่มวัตถุดิบด้วยตัวเอง' }} />
         <Stack.Screen name="profile" options={{ title: 'โปรไฟล์ของฉัน' }} />
         <Stack.Screen name="expiry-center" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="discard-history"
-          options={{
-            title: 'ประวัติการทิ้ง',
-            headerStyle: { backgroundColor: colors.background },
-            headerTintColor: colors.text,
-          }}
-        />
         
         {/* Auth screens */}
         <Stack.Screen name="auth/login" options={{ headerShown: false }} />

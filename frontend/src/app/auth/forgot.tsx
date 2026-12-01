@@ -1,5 +1,4 @@
 import { Colors } from '@/constants/Colors';
-import { api } from '@/services/api';
 import { useFridge } from '@/store/FridgeStore';
 import { Ionicons } from '@expo/vector-icons';
 import { Link, useRouter } from 'expo-router';
@@ -25,11 +24,6 @@ export default function ForgotPasswordScreen() {
   const router = useRouter();
 
   const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [codeRequested, setCodeRequested] = useState(false);
-  const [completed, setCompleted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -44,7 +38,7 @@ export default function ForgotPasswordScreen() {
     return () => clearInterval(timer);
   }, [countdown]);
 
-  const requestCode = async () => {
+  const handleResetPassword = async () => {
     if (!email.trim()) {
       setError('กรุณากรอกอีเมลผู้ใช้งานของคุณ');
       return;
@@ -55,43 +49,15 @@ export default function ForgotPasswordScreen() {
     setSuccessMsg(null);
 
     try {
-      const result = await forgotPasswordUser(email.trim());
-      setCode('');
-      setCodeRequested(true);
+      const result = await forgotPasswordUser(email);
       setSuccessMsg(result.message);
       setCountdown(60); // Start 60-second cooldown
     } catch (err: any) {
-      setError(err.message || 'ไม่สามารถขอรหัสได้ กรุณาลองอีกครั้ง');
+      setError(err.message || 'ไม่พบอีเมลนี้ในระบบฐานข้อมูล');
     } finally {
       setLoading(false);
     }
   };
-
-  const confirmReset = async () => {
-    setError(null);
-    if (!/^\d{8}$/.test(code)) {
-      setError('กรุณากรอกรหัส 8 หลักจากอีเมล');
-      return;
-    }
-    if (password.length < 6 || password !== confirmPassword) {
-      setError('กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร และยืนยันให้ตรงกัน');
-      return;
-    }
-    setLoading(true);
-    try {
-      setSuccessMsg(await api.resetPassword(email.trim(), code, password));
-      setPassword('');
-      setConfirmPassword('');
-      setCode('');
-      setCompleted(true);
-    } catch (err: any) {
-      setError(err.message || 'ไม่สามารถตั้งรหัสผ่านใหม่ได้ กรุณาลองอีกครั้ง');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const inputColors = { color: colors.text, borderColor: colors.border, backgroundColor: colors.background };
 
   return (
     <KeyboardAvoidingView
@@ -118,19 +84,17 @@ export default function ForgotPasswordScreen() {
             />
             <Text style={[styles.logoText, { color: colors.text }]}>กู้คืนรหัสผ่าน</Text>
             <Text style={[styles.logoSub, { color: colors.textMuted }]}>
-              ขอรหัสยืนยันทางอีเมลเพื่อตั้งรหัสผ่านใหม่
+              ระบบจะรีเซ็ตรหัสผ่านแบบชั่วคราวให้คุณใช้สำหรับเข้าสู่ระบบใหม่
             </Text>
           </View>
 
           <View style={[styles.formCard, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>
-              {completed ? 'ตั้งรหัสผ่านใหม่สำเร็จ' : codeRequested ? 'กรอกรหัสยืนยัน' : 'ระบุอีเมลสมาชิก'}
-            </Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>ระบุอีเมลของท่าน</Text>
 
             {error && (
               <View style={[styles.alertBox, { backgroundColor: colors.notification + '15', borderColor: colors.notification }]}>
                 <Ionicons name="alert-circle" size={16} color={colors.notification} />
-                <Text accessibilityRole="alert" style={[styles.alertText, { color: colors.notification }]}>{error}</Text>
+                <Text style={[styles.alertText, { color: colors.notification }]}>{error}</Text>
               </View>
             )}
 
@@ -141,72 +105,26 @@ export default function ForgotPasswordScreen() {
               </View>
             )}
 
-            {!completed && <View style={styles.formGroup}>
+            <View style={styles.formGroup}>
               <Text style={[styles.label, { color: colors.textMuted }]}>อีเมลสมาชิก</Text>
               <TextInput
-                style={[styles.input, inputColors]}
-                accessibilityLabel="อีเมลสมาชิก"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: countdown > 0 ? colors.background : '#FFF' }]}
                 placeholder="example@email.com"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 value={email}
                 onChangeText={setEmail}
-                editable={!codeRequested && !loading}
+                editable={countdown === 0 && !loading}
               />
-            </View>}
+            </View>
 
-            {codeRequested && !completed && (
-              <>
-                <View style={styles.formGroup}>
-                  <Text style={[styles.label, { color: colors.textMuted }]}>รหัสยืนยันจากอีเมล</Text>
-                  <TextInput
-                    style={[styles.input, inputColors]}
-                    accessibilityLabel="รหัสยืนยันจากอีเมล"
-                    keyboardType="number-pad"
-                    autoComplete="one-time-code"
-                    maxLength={8}
-                    value={code}
-                    onChangeText={value => setCode(value.replace(/\D/g, ''))}
-                    editable={!loading}
-                  />
-                </View>
-                {[
-                  { label: 'รหัสผ่านใหม่', value: password, onChange: setPassword },
-                  { label: 'ยืนยันรหัสผ่านใหม่', value: confirmPassword, onChange: setConfirmPassword },
-                ].map(field => (
-                  <View key={field.label} style={styles.formGroup}>
-                    <Text style={[styles.label, { color: colors.textMuted }]}>{field.label}</Text>
-                    <TextInput
-                      style={[styles.input, inputColors]}
-                      accessibilityLabel={field.label}
-                      autoComplete="new-password"
-                      autoCapitalize="none"
-                      secureTextEntry
-                      value={field.value}
-                      onChangeText={field.onChange}
-                      editable={!loading}
-                    />
-                  </View>
-                ))}
-                <Pressable
-                  accessibilityRole="button"
-                  style={[styles.actionBtn, { backgroundColor: colors.tint, marginBottom: 12 }]}
-                  onPress={confirmReset}
-                  disabled={loading}
-                >
-                  <Text style={styles.btnText}>ตั้งรหัสผ่านใหม่</Text>
-                </Pressable>
-              </>
-            )}
-
-            {!completed && <Pressable
-              accessibilityRole="button"
+            <Pressable
               style={[
                 styles.actionBtn,
                 { backgroundColor: countdown > 0 ? colors.border : colors.tint }
               ]}
-              onPress={requestCode}
+              onPress={handleResetPassword}
               disabled={loading || countdown > 0}
             >
               {loading ? (
@@ -217,13 +135,13 @@ export default function ForgotPasswordScreen() {
                   <Text style={[styles.btnText, { color: countdown > 0 ? colors.textMuted : "#FFF" }]}>
                     {countdown > 0
                       ? `สามารถขออีกครั้งได้ใน (${countdown} วินาที)`
-                      : codeRequested
-                      ? 'ขอรหัสยืนยันอีกครั้ง'
-                      : 'ขอรหัสยืนยันทางอีเมล'}
+                      : successMsg
+                      ? 'ส่งรหัสผ่านอีกครั้ง'
+                      : 'ขอรหัสผ่านชั่วคราว'}
                   </Text>
                 </>
               )}
-            </Pressable>}
+            </Pressable>
 
             <Link href="/auth/login" asChild>
               <Pressable style={StyleSheet.flatten([styles.actionBtn, { backgroundColor: colors.text, marginTop: 12 }])}>

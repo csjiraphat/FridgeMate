@@ -131,7 +131,7 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
               style={[styles.editBtn, { backgroundColor: colors.tint, borderColor: colors.tint }]}
               onPress={handleSave}
             >
-              <Text style={[styles.editBtnText, { color: colors.onTint }]}>บันทึก</Text>
+              <Text style={[styles.editBtnText, { color: '#FFF' }]}>บันทึก</Text>
             </Pressable>
           </View>
         </View>
@@ -152,7 +152,7 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
 
             <View style={[styles.freshnessBadge, { backgroundColor: statusColor + '18' }]}>
               <View style={[styles.badgeDot, { backgroundColor: statusColor }]} />
-              <Text style={[styles.freshnessText, { color: item.days_left <= 0 ? colors.notificationText : colors.text }]}>
+              <Text style={[styles.freshnessText, { color: statusColor }]}>
                 {item.days_left === undefined || item.days_left < 0
                   ? 'หมดอายุแล้ว'
                   : item.days_left === 0
@@ -173,8 +173,8 @@ export const IngredientCard: React.FC<IngredientCardProps> = ({
               style={[styles.consumeBtn, { backgroundColor: colors.notification }]}
               onPress={handleConsume}
             >
-              <Ionicons name="restaurant" size={14} color={colors.onNotification} />
-              <Text style={[styles.consumeBtnText, { color: colors.onNotification }]}>ทานแล้ว</Text>
+              <Ionicons name="restaurant" size={14} color="#FFF" />
+              <Text style={styles.consumeBtnText}>ทานแล้ว</Text>
             </Pressable>
           </View>
         </View>
@@ -265,6 +265,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   consumeBtnText: {
+    color: '#FFF',
     fontSize: 11,
     fontWeight: 'bold',
   },

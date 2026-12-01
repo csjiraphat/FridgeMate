@@ -23,8 +23,8 @@ export function LoginRequiredNotice({ colors, title, message, actionLabel, onLog
           onPress={onLogin}
           style={[styles.button, { backgroundColor: colors.tint }]}
         >
-          <Ionicons name="log-in-outline" size={20} color={colors.onTint} />
-          <Text style={[styles.buttonLabel, { color: colors.onTint }]}>{actionLabel}</Text>
+          <Ionicons name="log-in-outline" size={20} color={colors.cardBackground} />
+          <Text style={[styles.buttonLabel, { color: colors.cardBackground }]}>{actionLabel}</Text>
         </Pressable>
       </View>
     </ScrollView>

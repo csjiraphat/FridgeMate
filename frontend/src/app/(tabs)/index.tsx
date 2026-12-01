@@ -15,9 +15,8 @@ import {
 import { useFridge } from '@/store/FridgeStore';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { AuditCategory } from '@/services/api';
-import { needsExpiryAlert } from '@/utils/ingredientExpiry';
 import { auditCategoryLabels, getLogCategory, getLogActor, getLogTarget, getLogRiskLevel, isHighRiskSecurityLog } from '@/utils/auditLogs';
 
 // Modular Components
@@ -33,7 +32,6 @@ import { RefreshControl } from 'react-native';
 export default function InventoryScreen() {
   const { 
     ingredients, 
-    expiredIngredients,
     isLoading, 
     addIngredient, 
     updateIngredient, 
@@ -50,9 +48,6 @@ export default function InventoryScreen() {
     deleteRecipe
   } = useFridge();
   const router = useRouter();
-  const { added } = useLocalSearchParams<{ added?: string }>();
-  const [quickAddState, setQuickAddState] = useState<'unopened' | 'expanded' | 'collapsed'>('unopened');
-  const showQuickAdd = quickAddState === 'expanded';
   const colorScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const colors = Colors[colorScheme];
 
@@ -282,7 +277,10 @@ export default function InventoryScreen() {
     });
   }, [ingredients, searchQuery, selectedCategory]);
 
-  const expiringSoonItems = useMemo(() => ingredients.filter(needsExpiryAlert), [ingredients]);
+  // Expiration alert items (days_left <= 3)
+  const expiringSoonItems = useMemo(() => {
+    return ingredients.filter((item) => (item.days_left !== undefined && item.days_left <= 3));
+  }, [ingredients]);
 
   // Thai Date formatting helper
   const getThaiDateString = () => {
@@ -1120,40 +1118,16 @@ export default function InventoryScreen() {
 
       <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
 
-        {expiringSoonItems.length > 0 && (
-          <Pressable accessibilityRole="button" onPress={() => router.push('/expiry-center')}>
-            <ExpiryAlertBanner items={expiringSoonItems} colors={colors} />
-          </Pressable>
-        )}
-
-        {!!added && (
-          <View style={[styles.addedBanner, { backgroundColor: colors.cardBackground, borderColor: colors.border }]}>
-            <Ionicons name="checkmark-circle-outline" size={20} color={colors.text} />
-            <Text accessibilityLiveRegion="polite" aria-live="polite" style={[styles.addedMessage, { color: colors.text }]}>
-              เพิ่ม «{added}» เข้าตู้เย็นแล้ว
-            </Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="ปิดข้อความยืนยันการเพิ่ม" style={styles.dismissAdded}
-              onPress={() => router.setParams({ added: '' })}>
-              <Ionicons name="close" size={20} color={colors.text} />
-            </Pressable>
-          </View>
-        )}
-
-        <SearchBar value={searchQuery} onChangeText={setSearchQuery} colors={colors} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showQuickAdd }}
-          onPress={() => setQuickAddState(showQuickAdd ? 'collapsed' : 'expanded')}
-          style={[styles.quickAddToggle, { backgroundColor: colors.tint }]}
-        >
-          <Ionicons name={showQuickAdd ? 'chevron-up' : 'add'} size={20} color={colors.onTint} />
-          <Text style={[styles.quickAddLabel, { color: colors.onTint }]}>{showQuickAdd ? 'ซ่อนฟอร์มเพิ่มเอง' : 'เพิ่มเอง'}</Text>
+        {/* Expiration Alerts Banner */}
+        <Pressable onPress={() => router.push('/expiry-center')}>
+          <ExpiryAlertBanner items={expiringSoonItems} colors={colors} />
         </Pressable>
-        {quickAddState !== 'unopened' && (
-          <View style={!showQuickAdd && styles.hiddenQuickAdd} accessibilityElementsHidden={!showQuickAdd}>
-            <QuickAddCard onAdd={addIngredient} colors={colors} />
-          </View>
-        )}
+
+        {/* Quick Add Form Component */}
+        <QuickAddCard onAdd={addIngredient} colors={colors} />
+
+        {/* Search Bar Component */}
+        <SearchBar value={searchQuery} onChangeText={setSearchQuery} colors={colors} />
 
         {/* Categories Selector Component */}
         <CategorySelector
@@ -1168,19 +1142,11 @@ export default function InventoryScreen() {
             <ActivityIndicator size="large" color={colors.tint} style={{ marginTop: 20 }} />
           ) : filteredIngredients.length === 0 ? (
             <View style={styles.emptyState}>
-              <Ionicons name="basket-outline" size={44} color={colors.textMuted} />
-              <Text style={[styles.emptyText, { color: colors.text }]}>
-                {ingredients.length === 0 ? 'ตู้เย็นยังว่าง' : 'ไม่พบรายการที่ตรงกับตัวกรอง'}
-              </Text>
+              <Text style={{ fontSize: 48, marginBottom: 12 }}>🧺</Text>
+              <Text style={[styles.emptyText, { color: colors.text }]}>ไม่พบวัตถุดิบในตู้นี้</Text>
               <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 4, textAlign: 'center' }}>
-                {ingredients.length === 0 ? 'กดเพิ่มเองหรือเลือกแท็บสแกนเพื่อเริ่มเพิ่มของ' : 'ลองเปลี่ยนคำค้นหาหรือหมวดหมู่'}
+                พิมพ์เพิ่มวัตถุดิบด่วนด้านบน หรือเปิดสแกน QR ได้เลย
               </Text>
-              {ingredients.length > 0 && (
-                <Pressable accessibilityRole="button" style={styles.clearFilters}
-                  onPress={() => { setSearchQuery(''); setSelectedCategory('All'); }}>
-                  <Text style={[styles.quickAddLabel, { color: colors.text }]}>ล้างตัวกรอง</Text>
-                </Pressable>
-              )}
             </View>
           ) : (
             <View style={styles.listContainer}>
@@ -1196,13 +1162,6 @@ export default function InventoryScreen() {
             </View>
           )}
         </View>
-        <Pressable accessibilityRole="button" onPress={() => router.push('/discard-history')} style={styles.discardHistoryLink}>
-          <Ionicons name="time-outline" size={16} color={colors.textMuted} />
-          <Text style={[styles.discardHistoryLinkText, { color: colors.text }]}>
-            ประวัติการทิ้ง{expiredIngredients.length > 0 ? ' (' + expiredIngredients.length + ')' : ''}
-          </Text>
-          <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
-        </Pressable>
         <View style={{ height: 40 }} />
       </ScrollView>
     </KeyboardAvoidingView>
@@ -1210,31 +1169,6 @@ export default function InventoryScreen() {
 }
 
 const styles = StyleSheet.create({
-  quickAddToggle: {
-    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 48,
-    marginHorizontal: 20, marginBottom: 12, paddingHorizontal: 14, borderRadius: 12,
-  },
-  quickAddLabel: { fontSize: 14, fontWeight: '700' },
-  hiddenQuickAdd: { display: 'none' },
-  addedBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, marginBottom: 12,
-    paddingLeft: 12, borderRadius: 12, borderWidth: 1,
-  },
-  addedMessage: { flex: 1, fontSize: 14, fontWeight: '600', paddingVertical: 8 },
-  dismissAdded: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  clearFilters: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 16 },
-  discardHistoryLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  discardHistoryLinkText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   container: {
     flex: 1,
   },

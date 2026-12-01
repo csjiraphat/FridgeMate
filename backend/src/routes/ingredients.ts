@@ -1,7 +1,6 @@
-import { actor, requireActor } from '../middleware/session';
 import { Router, Request, Response } from 'express';
 import { getDatabase } from '../db';
-import { findExactIngredient, parseFallback } from '../utils/fallbackParser';
+import { parseFallback } from '../utils/fallbackParser';
 import multer from 'multer';
 import { Jimp } from 'jimp';
 import jsQR from 'jsqr';
@@ -99,9 +98,9 @@ const QR_MOCK_DATA: Record<string, { name: string; category: string; quantity: n
 };
 
 // GET /api/ingredients - Fetch all ingredients for user
-router.get('/', requireActor, async (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
-    const userId = actor(res).id;
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const ingredients = await db.getIngredients(userId);
     res.json({ success: true, data: ingredients });
   } catch (error: any) {
@@ -323,17 +322,8 @@ router.get('/classify', async (req: Request, res: Response) => {
 
   const cleanedName = name.trim().toLowerCase();
 
-  const exactMatch = findExactIngredient(cleanedName);
-  if (exactMatch) {
-    return res.json({
-      success: true,
-      source: 'local_rules',
-      data: exactMatch
-    });
-  }
-
   try {
-    // 1. Check the learned dictionary for names without an exact match
+    // 1. Check database dictionary/cache first
     const cached = await db.getClassification(cleanedName);
     if (cached) {
       return res.json({
@@ -515,9 +505,9 @@ Respond ONLY with the raw JSON object. Do not include markdown code block syntax
 });
 
 // POST /api/ingredients - Add new ingredient (Quick Add / Form)
-router.post('/', requireActor, async (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   try {
-    const userId = actor(res).id;
+    const userId = req.body.userId || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const { name, category, quantity, unit, expiryDate } = req.body;
 
     if (!name || !category || !expiryDate) {
@@ -561,7 +551,7 @@ router.post('/', requireActor, async (req: Request, res: Response) => {
 });
 
 // PUT /api/ingredients/:id - Update ingredient (Inline Edit)
-router.put('/:id', requireActor, async (req: Request, res: Response) => {
+router.put('/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { name, category, quantity, unit, expiryDate } = req.body;
@@ -571,7 +561,6 @@ router.put('/:id', requireActor, async (req: Request, res: Response) => {
     }
 
     const updatedIng = await db.updateIngredient(
-      actor(res).id,
       id,
       name,
       category,
@@ -580,7 +569,6 @@ router.put('/:id', requireActor, async (req: Request, res: Response) => {
       expiryDate
     );
 
-    if (!updatedIng) return res.status(404).json({ success: false, error: 'Ingredient not found' });
     res.json({ success: true, data: updatedIng });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -588,11 +576,11 @@ router.put('/:id', requireActor, async (req: Request, res: Response) => {
 });
 
 // DELETE /api/ingredients/:id - Remove or consume ingredient
-router.delete('/:id', requireActor, async (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const action = (req.query.action as string) || (req.body?.action as string) || undefined;
-    const success = await db.deleteIngredient(actor(res).id, id, action);
+    const action = (req.query.action as string) || (req.body.action as string) || undefined;
+    const success = await db.deleteIngredient(id, action);
     if (!success) {
       return res.status(404).json({ success: false, error: 'Ingredient not found' });
     }
@@ -603,9 +591,9 @@ router.delete('/:id', requireActor, async (req: Request, res: Response) => {
 });
 
 // GET /api/ingredients/expired - Fetch expired history
-router.get('/expired', requireActor, async (req: Request, res: Response) => {
+router.get('/expired', async (req: Request, res: Response) => {
   try {
-    const userId = actor(res).id;
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     const items = await db.getExpiredIngredients(userId);
     res.json({ success: true, data: items });
   } catch (error: any) {
@@ -614,9 +602,9 @@ router.get('/expired', requireActor, async (req: Request, res: Response) => {
 });
 
 // DELETE /api/ingredients/expired/all - Clear expired history
-router.delete('/expired/all', requireActor, async (req: Request, res: Response) => {
+router.delete('/expired/all', async (req: Request, res: Response) => {
   try {
-    const userId = actor(res).id;
+    const userId = (req.query.userId as string) || 'e5b152bc-44eb-4100-8f92-b43b3558832a';
     await db.clearAllExpiredIngredients(userId);
     res.json({ success: true, message: 'Expired ingredients history cleared' });
   } catch (error: any) {
@@ -625,10 +613,10 @@ router.delete('/expired/all', requireActor, async (req: Request, res: Response) 
 });
 
 // DELETE /api/ingredients/expired/:id - Clear single expired log
-router.delete('/expired/:id', requireActor, async (req: Request, res: Response) => {
+router.delete('/expired/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const success = await db.deleteExpiredIngredient(actor(res).id, id);
+    const success = await db.deleteExpiredIngredient(id);
     if (!success) {
       return res.status(404).json({ success: false, error: 'Expired log not found' });
     }
